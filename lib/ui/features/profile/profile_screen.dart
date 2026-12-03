@@ -45,6 +45,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _editNameCtrl = TextEditingController();
   final _clubNameCtrl = TextEditingController();
   final _inviteCtrl = TextEditingController();
+  final _qaEmailCtrl = TextEditingController();
+  final _qaPassCtrl = TextEditingController();
+  bool _showQaLogin = false;
 
   _TournamentSortColumn _sortColumn = _TournamentSortColumn.points;
   bool _sortAscending = false;
@@ -61,6 +64,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _editNameCtrl.dispose();
     _clubNameCtrl.dispose();
     _inviteCtrl.dispose();
+    _qaEmailCtrl.dispose();
+    _qaPassCtrl.dispose();
     super.dispose();
   }
 
@@ -241,6 +246,52 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       : 'Войти через Telegram',
                 ),
               ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _showQaLogin = !_showQaLogin),
+                  icon: Icon(
+                    _showQaLogin ? Icons.expand_less : Icons.key_outlined,
+                    size: 16,
+                  ),
+                  label: const Text(
+                    'Технический вход (QA / Email)',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+              if (_showQaLogin) ...<Widget>[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _qaEmailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Email',
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _qaPassCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Пароль',
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: (!vm.isCloudConfigured || vm.isLoading)
+                      ? null
+                      : () => vm.signIn(
+                            email: _qaEmailCtrl.text,
+                            password: _qaPassCtrl.text,
+                          ),
+                  icon: const Icon(Icons.login, size: 17),
+                  label: const Text('Войти по логину QA'),
+                ),
+              ],
             ],
           ],
         ),
@@ -388,6 +439,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 );
               }).toList(growable: false),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              decoration: BoxDecoration(
+                color: c.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.border),
+              ),
+              child: SwitchListTile(
+                value: p.isPublicProfile,
+                onChanged: vm.isLoading ? null : vm.updatePrivacy,
+                dense: true,
+                title: const Text(
+                  'Открытый профиль (маршруты видны всем)',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  p.isPublicProfile
+                      ? 'Маршруты видны соперникам с автоматической обрезкой 200 м от старта/финиша у дома.'
+                      : 'По умолчанию закрыт: другие игроки видят только ваше имя, цвет и площадь зоны.',
+                  style: TextStyle(fontSize: 11, color: c.mutedInk),
+                ),
+              ),
             ),
           ],
         ),
@@ -648,8 +722,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ],
                   rows: entries.map((e) {
+                    final canInspect = widget.onInspectRider != null &&
+                        (e.isPublicProfile ||
+                            e.id == vm.profile?.id ||
+                            vm.profile?.isAdmin == true);
+                    final metaLine = [
+                      if (e.username.isNotEmpty) '@${e.username}',
+                      if (e.clubName != null) e.clubName!,
+                    ].join(' · ');
+
                     return DataRow(
-                      onSelectChanged: widget.onInspectRider != null
+                      onSelectChanged: canInspect
                           ? (_) => widget.onInspectRider!(e.id)
                           : null,
                       cells: <DataCell>[
@@ -676,18 +759,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Text(
-                                    e.displayName,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: c.ink,
-                                      fontSize: 13,
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        e.displayName,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: c.ink,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      if (!e.isPublicProfile) ...<Widget>[
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.lock_outline,
+                                          size: 12,
+                                          color: c.mutedInk,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (metaLine.isNotEmpty)
+                                    Text(
+                                      metaLine,
+                                      style: TextStyle(fontSize: 11, color: c.mutedInk),
                                     ),
-                                  ),
-                                  Text(
-                                    '@${e.username}${e.clubName != null ? " · ${e.clubName}" : ""}',
-                                    style: TextStyle(fontSize: 11, color: c.mutedInk),
-                                  ),
                                 ],
                               ),
                             ],
@@ -820,18 +917,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ],
                 ),
-                FilledButton.icon(
-                  onPressed: vm.isModerating
-                      ? null
-                      : () => vm.moderateRide(action: 'recalculate_all'),
-                  icon: vm.isModerating
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.sync, size: 16),
-                  label: const Text('Пересчитать карту и очки'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    if ((data?.qaActiveRides ?? 0) > 0)
+                      OutlinedButton.icon(
+                        onPressed: vm.isModerating
+                            ? null
+                            : () => vm.moderateRide(action: 'reset_qa_rides'),
+                        icon: Icon(Icons.cleaning_services_outlined, size: 16, color: c.heartCoral),
+                        label: Text('Очистить QA-заезды (${data!.qaActiveRides})'),
+                      ),
+                    FilledButton.icon(
+                      onPressed: vm.isModerating
+                          ? null
+                          : () => vm.moderateRide(action: 'recalculate_all'),
+                      icon: vm.isModerating
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.sync, size: 16),
+                      label: const Text('Пересчитать карту и очки'),
+                    ),
+                  ],
                 ),
               ],
             ),

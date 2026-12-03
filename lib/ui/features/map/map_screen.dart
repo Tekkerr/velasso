@@ -10,6 +10,7 @@ import 'package:velasso/core/utils/formatters.dart';
 import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/ui/core/route_mini_map.dart';
 import 'package:velasso/ui/core/velasso_theme.dart';
 import 'package:velasso/ui/features/map/map_view_model.dart';
 
@@ -35,6 +36,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   CameraPosition? _savedCamera;
   bool _isAppPaused = false;
   bool _hasUserLocation = false;
+  bool _isClubsPanelOpen = true;
   String? _lastFocusedShowcaseKey;
 
   @override
@@ -302,6 +304,24 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             outlineColor: Literal(c.emerald),
           ),
         );
+        if (captured.closingChord case final chord?) {
+          layers.add(
+            PolylineLayer(
+              id: 'pending-closing-chord',
+              polylines: <Feature<LineString>>[
+                Feature<LineString>(
+                  geometry: LineString.from(<Geographic>[
+                    Geographic(lon: chord.$1.lng, lat: chord.$1.lat),
+                    Geographic(lon: chord.$2.lng, lat: chord.$2.lat),
+                  ]),
+                ),
+              ],
+              color: Literal(c.emerald),
+              width: const Literal(3),
+              dashArray: const Literal<List<num>>(<num>[2, 2]),
+            ),
+          );
+        }
       }
 
       final routeCoords = pending.ride.points
@@ -346,6 +366,53 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
     _focusOnPoints(pts, maxZoom: 14.5);
+  }
+
+  void _focusClub(ClubMapOverview club) {
+    widget.viewModel.selectClub(club);
+    final bbox = club.bbox;
+    if (bbox != null && bbox.length == 4) {
+      _focusOnPoints(
+        <Geographic>[
+          Geographic(lon: bbox[0], lat: bbox[1]),
+          Geographic(lon: bbox[2], lat: bbox[3]),
+        ],
+        maxZoom: 13.8,
+      );
+      return;
+    }
+    final terr =
+        widget.viewModel.territories.where((t) => t.id == club.id).firstOrNull;
+    if (terr != null) {
+      final pts = <Geographic>[
+        for (final poly in terr.polygons)
+          for (final ring in poly)
+            for (final p in ring) Geographic(lon: p.lng, lat: p.lat),
+      ];
+      _focusOnPoints(pts, maxZoom: 13.8);
+    }
+  }
+
+  void _openClubsMobileSheet(MapViewModel vm) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.62,
+        minChildSize: 0.38,
+        maxChildSize: 0.88,
+        builder: (_, scrollCtrl) => _ClubsListSheetBody(
+          clubs: vm.clubs,
+          selectedClubId: vm.selectedClub?.id,
+          scrollController: scrollCtrl,
+          onSelectClub: (club) {
+            Navigator.of(sheetCtx).pop();
+            _focusClub(club);
+          },
+        ),
+      ),
+    );
   }
 
   void _focusInspectedRider() {
@@ -626,10 +693,48 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    _LayerSwitchPill(
-                      mode: vm.layerMode,
-                      isCompact: isNarrow,
-                      onChanged: vm.setLayerMode,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _LayerSwitchPill(
+                          mode: vm.layerMode,
+                          isCompact: isNarrow,
+                          onChanged: vm.setLayerMode,
+                        ),
+                        if (vm.layerMode == MapLayerMode.clubs) ...<Widget>[
+                          SizedBox(width: isNarrow ? 6 : 8),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: c.surface,
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: isNarrow ? 10 : 12,
+                                vertical: isNarrow ? 8 : 10,
+                              ),
+                            ),
+                            onPressed: () {
+                              if (MediaQuery.sizeOf(context).width >= 760) {
+                                setState(() => _isClubsPanelOpen = !_isClubsPanelOpen);
+                              } else {
+                                _openClubsMobileSheet(vm);
+                              }
+                            },
+                            icon: Icon(
+                              Icons.shield_outlined,
+                              size: 16,
+                              color: c.emerald,
+                            ),
+                            label: Text(
+                              'Кланы (${vm.clubs.length})',
+                              style: TextStyle(
+                                fontSize: isNarrow ? 12 : 13,
+                                fontWeight: FontWeight.w600,
+                                color: c.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -694,6 +799,31 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ),
 
+            // Desktop slide-out Clans list panel on the left when Сообщества layer is active
+            if (vm.layerMode == MapLayerMode.clubs &&
+                _isClubsPanelOpen &&
+                MediaQuery.sizeOf(context).width >= 760 &&
+                vm.inspectedRider == null &&
+                vm.pendingImport == null)
+              Positioned(
+                top: vm.isCloudConfigured ? 76 : 136,
+                left: 16,
+                width: 288,
+                bottom: 92,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 440),
+                    child: _ClubsSidebarCard(
+                      clubs: vm.clubs,
+                      selectedClubId: vm.selectedClub?.id,
+                      onSelectClub: _focusClub,
+                      onClose: () => setState(() => _isClubsPanelOpen = false),
+                    ),
+                  ),
+                ),
+              ),
+
             // Bottom action bar & preview sheet
             Positioned(
               left: 16,
@@ -731,15 +861,36 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               onDismiss: vm.clearPendingImport,
                             ),
                           ),
-                        if (vm.selectedTerritory != null &&
+                        if (vm.layerMode == MapLayerMode.clubs &&
+                            vm.selectedClub != null &&
+                            vm.pendingImport == null &&
+                            vm.inspectedRider == null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _SelectedClubCard(
+                              club: vm.selectedClub!,
+                              onFocus: () => _focusClub(vm.selectedClub!),
+                              onInspectMember: (member) {
+                                if (member.isPublicProfile ||
+                                    member.id == vm.currentUserId ||
+                                    vm.isCurrentUserAdmin) {
+                                  vm.inspectRider(member.id);
+                                }
+                              },
+                              onClose: () => vm.selectClub(null),
+                            ),
+                          )
+                        else if (vm.selectedTerritory != null &&
                             vm.pendingImport == null &&
                             vm.inspectedRider == null)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: _SelectedTerritoryCard(
                               feature: vm.selectedTerritory!,
-                              canInspectRoutes: vm.layerMode == MapLayerMode.players &&
-                                  vm.selectedTerritory!.id.isNotEmpty,
+                              canInspectRoutes:
+                                  vm.canInspectFeatureRoutes(vm.selectedTerritory!),
+                              isPrivacyLocked: vm.layerMode == MapLayerMode.players &&
+                                  !vm.canInspectFeatureRoutes(vm.selectedTerritory!),
                               onFocus: _focusSelectedTerritory,
                               onInspectRoutes: () =>
                                   vm.inspectRider(vm.selectedTerritory!.id),
@@ -1139,6 +1290,7 @@ class _SelectedTerritoryCard extends StatelessWidget {
   const _SelectedTerritoryCard({
     required this.feature,
     required this.canInspectRoutes,
+    required this.isPrivacyLocked,
     required this.onFocus,
     required this.onInspectRoutes,
     required this.onClose,
@@ -1146,6 +1298,7 @@ class _SelectedTerritoryCard extends StatelessWidget {
 
   final TerritoryFeature feature;
   final bool canInspectRoutes;
+  final bool isPrivacyLocked;
   final VoidCallback onFocus;
   final VoidCallback onInspectRoutes;
   final VoidCallback onClose;
@@ -1222,6 +1375,19 @@ class _SelectedTerritoryCard extends StatelessWidget {
                     icon: const Icon(Icons.route_outlined, size: 15),
                     label: const Text('Маршруты', style: TextStyle(fontSize: 12)),
                   ),
+                ] else if (isPrivacyLocked) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(Icons.lock_outline, size: 12, color: c.mutedInk),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Закрытый профиль',
+                        style: TextStyle(fontSize: 11, color: c.mutedInk),
+                      ),
+                    ],
+                  ),
                 ],
               ],
             ),
@@ -1242,7 +1408,7 @@ class _SelectedTerritoryCard extends StatelessWidget {
   }
 }
 
-class _RiderShowcaseSheet extends StatelessWidget {
+class _RiderShowcaseSheet extends StatefulWidget {
   const _RiderShowcaseSheet({
     required this.showcase,
     required this.selectedRideId,
@@ -1259,6 +1425,13 @@ class _RiderShowcaseSheet extends StatelessWidget {
   final VoidCallback onFocus;
   final VoidCallback onClose;
 
+  @override
+  State<_RiderShowcaseSheet> createState() => _RiderShowcaseSheetState();
+}
+
+class _RiderShowcaseSheetState extends State<_RiderShowcaseSheet> {
+  bool _onlyClosed = false;
+
   Color _parseColor(String hex, Color fallback) {
     final clean = hex.replaceFirst('#', '');
     final parsed = clean.length == 6 ? int.tryParse(clean, radix: 16) : null;
@@ -1266,14 +1439,149 @@ class _RiderShowcaseSheet extends StatelessWidget {
     return Color(0xFF000000 | parsed);
   }
 
+  String _shortDate(DateTime dt) {
+    final l = dt.toLocal();
+    return '${l.day.toString().padLeft(2, "0")}.${l.month.toString().padLeft(2, "0")}';
+  }
+
+  void _openAllRidesPicker(BuildContext context, List<RiderShowcaseRide> rides) {
+    var query = '';
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final c = ctx.velasso;
+          final filtered = rides.where((r) {
+            if (query.trim().isEmpty) return true;
+            return r.title.toLowerCase().contains(query.trim().toLowerCase());
+          }).toList(growable: false);
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.70,
+            minChildSize: 0.45,
+            maxChildSize: 0.92,
+            builder: (_, scrollCtrl) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          'Маршруты (${rides.length})',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: c.ink,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search, size: 18),
+                      hintText: 'Поиск по названию заезда...',
+                      isDense: true,
+                    ),
+                    onChanged: (v) => setModalState(() => query = v),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: ListView.separated(
+                      controller: scrollCtrl,
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, idx) {
+                        final ride = filtered[idx];
+                        final selected = widget.selectedRideId == ride.id;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            Navigator.of(sheetCtx).pop();
+                            widget.onSelectRide(ride.id);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? c.emerald.withValues(alpha: 0.10)
+                                  : c.surface,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: selected ? c.emerald : c.border,
+                              ),
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                RouteMiniMapPreview(
+                                  points: ride.routePoints,
+                                  polygons: ride.polygons,
+                                  width: 52,
+                                  height: 52,
+                                  lineColor: c.cyan,
+                                  fillColor: ride.capturedAreaM2 > 0
+                                      ? c.emerald
+                                      : c.mutedInk,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        ride.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: c.ink,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${_shortDate(ride.startedAt)} · ${formatDistance(ride.distanceM)} · ${ride.capturedAreaM2 > 0 ? "+${formatArea(ride.capturedAreaM2)}" : "не замкнут"}',
+                                        style: VelassoTheme.tabularMetricStyle
+                                            .copyWith(fontSize: 12, color: c.mutedInk),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
+    final showcase = widget.showcase;
     final riderColor = _parseColor(showcase.colorHex, c.emerald);
+    final visibleRides = _onlyClosed
+        ? showcase.rides.where((r) => r.capturedAreaM2 > 0).toList(growable: false)
+        : showcase.rides;
 
     return Card(
       child: Padding(
-        padding: EdgeInsets.all(isCompact ? 12 : 14),
+        padding: EdgeInsets.all(widget.isCompact ? 12 : 14),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1304,7 +1612,9 @@ class _RiderShowcaseSheet extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        '@${showcase.username}${showcase.clubName != null ? " · ${showcase.clubName}" : ""} · без перекрытий',
+                        '${showcase.username.isNotEmpty ? "@${showcase.username} · " : ""}'
+                        '${showcase.clubName != null ? "${showcase.clubName} · " : ""}'
+                        '${showcase.isPublicProfile ? "без перекрытий" : "закрытый профиль"}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: c.mutedInk),
@@ -1315,18 +1625,18 @@ class _RiderShowcaseSheet extends StatelessWidget {
                 IconButton(
                   tooltip: 'Показать маршруты целиком',
                   visualDensity: VisualDensity.compact,
-                  onPressed: onFocus,
+                  onPressed: widget.onFocus,
                   icon: Icon(Icons.center_focus_strong, color: c.cyan, size: 20),
                 ),
                 IconButton(
                   tooltip: 'Вернуться к общей карте',
                   visualDensity: VisualDensity.compact,
-                  onPressed: onClose,
+                  onPressed: widget.onClose,
                   icon: const Icon(Icons.close, size: 20),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 12,
               runSpacing: 4,
@@ -1356,37 +1666,434 @@ class _RiderShowcaseSheet extends StatelessWidget {
             ),
             if (showcase.rides.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 112),
-                child: Scrollbar(
-                  thumbVisibility: showcase.rides.length > 4,
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: <Widget>[
-                        ChoiceChip(
-                          label: const Text('Все маршруты'),
-                          selected: selectedRideId == null,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) => onSelectRide(null),
-                        ),
-                        ...showcase.rides.map(
-                          (ride) => ChoiceChip(
-                            label: Text(
-                              '${ride.title} · ${formatDistance(ride.distanceM)}'
-                              '${ride.capturedAreaM2 <= 0 ? " · не замкнут" : ""}',
-                              style: VelassoTheme.tabularMetricStyle.copyWith(fontSize: 12),
-                            ),
-                            selected: selectedRideId == ride.id,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) => onSelectRide(ride.id),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  ChoiceChip(
+                    label: Text('Все (${showcase.rides.length})'),
+                    selected: !_onlyClosed && widget.selectedRideId == null,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() => _onlyClosed = false);
+                      widget.onSelectRide(null);
+                    },
+                  ),
+                  ChoiceChip(
+                    label: const Text('С захватом'),
+                    selected: _onlyClosed,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _onlyClosed = !_onlyClosed),
+                  ),
+                  if (showcase.rides.length > 3)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      ),
+                      onPressed: () => _openAllRidesPicker(context, visibleRides),
+                      icon: const Icon(Icons.list_alt_rounded, size: 15),
+                      label: Text(
+                        'Список (${visibleRides.length})',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 68,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: visibleRides.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, idx) {
+                    final ride = visibleRides[idx];
+                    final selected = widget.selectedRideId == ride.id;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => widget.onSelectRide(ride.id),
+                      child: Container(
+                        width: 196,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? c.emerald.withValues(alpha: 0.12)
+                              : c.canvas,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: selected ? c.emerald : c.border,
+                            width: selected ? 1.5 : 1.0,
                           ),
                         ),
-                      ],
+                        child: Row(
+                          children: <Widget>[
+                            RouteMiniMapPreview(
+                              points: ride.routePoints,
+                              polygons: ride.polygons,
+                              width: 48,
+                              height: 48,
+                              borderRadius: 8,
+                              lineColor: c.cyan,
+                              fillColor: ride.capturedAreaM2 > 0
+                                  ? c.emerald
+                                  : c.mutedInk,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    ride.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${_shortDate(ride.startedAt)} · ${formatDistance(ride.distanceM)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: VelassoTheme.tabularMetricStyle
+                                        .copyWith(fontSize: 11, color: c.mutedInk),
+                                  ),
+                                  Text(
+                                    ride.capturedAreaM2 > 0
+                                        ? '+${formatArea(ride.capturedAreaM2)}'
+                                        : 'не замкнут',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: ride.capturedAreaM2 > 0
+                                          ? c.emerald
+                                          : c.mutedInk,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ClubsSidebarCard extends StatelessWidget {
+  const _ClubsSidebarCard({
+    required this.clubs,
+    required this.selectedClubId,
+    required this.onSelectClub,
+    required this.onClose,
+  });
+
+  final List<ClubMapOverview> clubs;
+  final String? selectedClubId;
+  final ValueChanged<ClubMapOverview> onSelectClub;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.shield_outlined, size: 17, color: c.emerald),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Кланы (${clubs.length})',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: c.ink,
                     ),
                   ),
                 ),
+                IconButton(
+                  tooltip: 'Свернуть список кланов',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClose,
+                  icon: const Icon(Icons.chevron_left, size: 20),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Flexible(
+              child: clubs.isEmpty
+                  ? Text(
+                      'Пока нет велоклубов. Создайте клан на вкладке «Профиль».',
+                      style: TextStyle(fontSize: 12, color: c.mutedInk),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: clubs.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (_, idx) => _ClubTile(
+                        rank: idx + 1,
+                        club: clubs[idx],
+                        isSelected: clubs[idx].id == selectedClubId,
+                        onTap: () => onSelectClub(clubs[idx]),
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ClubsListSheetBody extends StatelessWidget {
+  const _ClubsListSheetBody({
+    required this.clubs,
+    required this.selectedClubId,
+    required this.scrollController,
+    required this.onSelectClub,
+  });
+
+  final List<ClubMapOverview> clubs;
+  final String? selectedClubId;
+  final ScrollController scrollController;
+  final ValueChanged<ClubMapOverview> onSelectClub;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'Сообщества и кланы (${clubs.length})',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.ink),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: clubs.isEmpty
+                ? Center(
+                    child: Text(
+                      'Пока нет велоклубов.',
+                      style: TextStyle(color: c.mutedInk),
+                    ),
+                  )
+                : ListView.separated(
+                    controller: scrollController,
+                    itemCount: clubs.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) => _ClubTile(
+                      rank: idx + 1,
+                      club: clubs[idx],
+                      isSelected: clubs[idx].id == selectedClubId,
+                      onTap: () => onSelectClub(clubs[idx]),
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ClubTile extends StatelessWidget {
+  const _ClubTile({
+    required this.rank,
+    required this.club,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final int rank;
+  final ClubMapOverview club;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  Color _parseColor(String hex, Color fallback) {
+    final clean = hex.replaceFirst('#', '');
+    final parsed = clean.length == 6 ? int.tryParse(clean, radix: 16) : null;
+    if (parsed == null) return fallback;
+    return Color(0xFF000000 | parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    final color = _parseColor(club.colorHex, c.emerald);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? c.emerald.withValues(alpha: 0.12) : c.canvas,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: isSelected ? c.emerald : c.border),
+        ),
+        child: Row(
+          children: <Widget>[
+            Text(
+              '#$rank',
+              style: VelassoTheme.tabularMetricStyle.copyWith(
+                fontSize: 12,
+                color: c.mutedInk,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    club.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: c.ink,
+                    ),
+                  ),
+                  Text(
+                    'Участников: ${club.membersCount} · ${club.seasonPoints} очк.',
+                    style: VelassoTheme.tabularMetricStyle.copyWith(
+                      fontSize: 11,
+                      color: c.mutedInk,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              formatArea(club.areaM2),
+              style: VelassoTheme.tabularMetricStyle.copyWith(
+                fontSize: 12,
+                color: c.emerald,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectedClubCard extends StatelessWidget {
+  const _SelectedClubCard({
+    required this.club,
+    required this.onFocus,
+    required this.onInspectMember,
+    required this.onClose,
+  });
+
+  final ClubMapOverview club;
+  final VoidCallback onFocus;
+  final ValueChanged<ClubMapMember> onInspectMember;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.shield_rounded, color: c.emerald, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        club.name,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: c.ink,
+                        ),
+                      ),
+                      Text(
+                        '${formatArea(club.areaM2)} · ${club.seasonPoints} очк. · участников: ${club.membersCount}',
+                        style: VelassoTheme.tabularMetricStyle.copyWith(
+                          fontSize: 12,
+                          color: c.mutedInk,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Показать клан целиком',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onFocus,
+                  icon: Icon(Icons.center_focus_strong, color: c.cyan, size: 20),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close, size: 18),
+                ),
+              ],
+            ),
+            if (club.members.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: club.members
+                    .map(
+                      (m) => ActionChip(
+                        avatar: Icon(
+                          m.isPublicProfile
+                              ? Icons.person_outline
+                              : Icons.lock_outline,
+                          size: 14,
+                        ),
+                        label: Text(
+                          '${m.displayName} · ${formatArea(m.totalAreaM2)}',
+                          style: VelassoTheme.tabularMetricStyle
+                              .copyWith(fontSize: 11),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: m.isPublicProfile
+                            ? () => onInspectMember(m)
+                            : null,
+                      ),
+                    )
+                    .toList(growable: false),
               ),
             ],
           ],

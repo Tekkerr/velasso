@@ -317,6 +317,29 @@ class ProfileViewModel extends ChangeNotifier {
     await loadAll();
   }
 
+  Future<void> updatePrivacy(bool isPublic) async {
+    final p = _profile;
+    if (p == null || p.isPublicProfile == isPublic) return;
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      await _repo.updateProfile(
+        displayName: p.displayName,
+        colorHex: p.colorHex,
+        isPublicProfile: isPublic,
+      );
+      _infoMessage = isPublic
+          ? 'Профиль открыт (другие игроки увидят маршруты без 200 м у дома).'
+          : 'Профиль закрыт (другие видят только имя и зону).';
+      await loadAll();
+    } catch (e) {
+      _errorMessage = 'Не удалось обновить приватность: $e';
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> updateDisplayName(String displayName) async {
     final p = _profile;
     final trimmed = displayName.trim();

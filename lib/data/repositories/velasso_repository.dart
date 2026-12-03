@@ -120,6 +120,8 @@ class VelassoRepository {
   Future<void> deleteRide(String rideId) => _supabase.deleteRide(rideId);
   Future<RiderShowcase?> fetchRiderShowcase(String userId) =>
       _supabase.fetchRiderShowcase(userId);
+  Future<List<ClubMapOverview>> fetchClubsOverview() =>
+      _supabase.fetchClubsOverview();
   Future<TournamentStandings> fetchTournamentStandings() =>
       _supabase.fetchTournamentStandings();
   Future<AdminDashboardData?> fetchAdminDashboard() =>
@@ -163,8 +165,13 @@ class VelassoRepository {
   Future<void> updateProfile({
     required String displayName,
     required String colorHex,
+    bool? isPublicProfile,
   }) =>
-      _supabase.updateProfile(displayName: displayName, colorHex: colorHex);
+      _supabase.updateProfile(
+        displayName: displayName,
+        colorHex: colorHex,
+        isPublicProfile: isPublicProfile,
+      );
 
   Future<void> createClub({required String name, required String colorHex}) =>
       _supabase.createClub(name: name, colorHex: colorHex);

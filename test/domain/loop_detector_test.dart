@@ -20,6 +20,7 @@ void main() {
 
       final captured = result as LoopCaptured;
       expect(captured.reason, LoopClosureReason.startFinishProximity);
+      expect(captured.closingChord, isNull);
       expect(captured.polygons, hasLength(1));
       expect(captured.areaM2, inInclusiveRange(170000, 230000));
 
@@ -30,30 +31,30 @@ void main() {
       expect(ring.length, greaterThanOrEqualTo(5));
     });
 
-    test('returns LoopNotClosed for open route when start-finish gap > 300m', () {
+    test('captures Smart Arc route when gap <= 25% of total route length', () {
+      // Long ~36km U-shaped arc with ~5.5km start-finish gap (~15% <= 25% limit)
       const route = <LatLngPoint>[
-        LatLngPoint(56.8300, 60.5800),
-        LatLngPoint(56.8600, 60.5800), // ~3.3km north
-        LatLngPoint(56.8600, 60.6400), // ~3.6km east
-        LatLngPoint(56.8300, 60.6500), // ~4.2km from start (> 300m)
+        LatLngPoint(56.8000, 60.5000),
+        LatLngPoint(56.9200, 60.5000), // ~13.3km north
+        LatLngPoint(56.9200, 60.6500), // ~9.1km east
+        LatLngPoint(56.8000, 60.5900), // ~13.7km SW, ~5.5km from start (~15% of ~36km)
       ];
 
       final result = detectStreetLoop(route);
-      expect(result, isA<LoopNotClosed>());
-      final notClosed = result as LoopNotClosed;
-      expect(notClosed.gapMeters, greaterThan(300));
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.smartArcChord);
+      expect(captured.closingChord, isNotNull);
+      expect(captured.areaM2, greaterThan(50000000)); // > 50 km2
     });
 
-    test('returns LoopNotClosed even with internal crossing when gap > 300m', () {
-      // Approach tail -> inner crossing -> exit tail ending far from start (> 300m)
+    test('returns LoopNotClosed for direct one-way route when gap > 25% of route distance', () {
+      // ~16km route with ~8.5km gap (~53% > 25%)
       const route = <LatLngPoint>[
-        LatLngPoint(56.8350, 60.5850),
-        LatLngPoint(56.8350, 60.5980),
-        LatLngPoint(56.8350, 60.6050),
-        LatLngPoint(56.8386, 60.6050),
-        LatLngPoint(56.8386, 60.5980),
-        LatLngPoint(56.8342, 60.5980),
-        LatLngPoint(56.8342, 60.5780), // > 400m from start
+        LatLngPoint(56.8300, 60.5800),
+        LatLngPoint(56.8600, 60.5800), // ~3.3km north
+        LatLngPoint(56.8800, 60.6400), // ~4.3km NE
+        LatLngPoint(56.8900, 60.6900), // ~3.2km ENE (~8.5km chord on ~10.8km path)
       ];
 
       final result = detectStreetLoop(route);
@@ -81,7 +82,6 @@ void main() {
     });
 
     test('captures large cycling brevet loop without 50 km2 cap', () {
-      // ~13km x 13km (~170 km2) closed brevet loop
       const brevetLoop = <LatLngPoint>[
         LatLngPoint(56.8000, 60.5000),
         LatLngPoint(56.9170, 60.5000),
@@ -96,7 +96,6 @@ void main() {
     });
 
     test('rejects impossible GPS-glitch loops larger than 10000 km2 limit', () {
-      // ~150km x 150km (~22,500 km2)
       const glitchLoop = <LatLngPoint>[
         LatLngPoint(56.0000, 59.0000),
         LatLngPoint(57.3500, 59.0000),
@@ -121,7 +120,7 @@ void main() {
         LatLngPoint(56.8483, 60.6052),
         LatLngPoint(56.8480, 60.6220),
         LatLngPoint(56.8300, 60.6220),
-        LatLngPoint(56.8300, 60.5908), // closes ~50m from start
+        LatLngPoint(56.8300, 60.5908),
       ];
 
       final result = detectStreetLoop(route);

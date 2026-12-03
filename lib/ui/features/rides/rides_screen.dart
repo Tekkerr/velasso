@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:velasso/core/utils/formatters.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/ui/core/route_mini_map.dart';
 import 'package:velasso/ui/core/velasso_theme.dart';
 import 'package:velasso/ui/features/rides/rides_view_model.dart';
 
@@ -230,58 +231,89 @@ class _RidesList extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             onTap: () => onTap(r),
             child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: c.emerald.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              child: Text(
+                                r.source.toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.emerald,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              _formatShortRideDate(r.startedAt),
+                              style: VelassoTheme.tabularMetricStyle.copyWith(
+                                fontSize: 11,
+                                color: c.mutedInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
                           r.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 15,
                             color: c.ink,
                           ),
                         ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: c.emerald.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          r.source.toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: c.emerald,
+                        const SizedBox(height: 4),
+                        Text(
+                          '${formatDistance(r.distanceM)} · ${formatDuration(r.durationSec)} · ${r.avgSpeedKmh?.toStringAsFixed(1) ?? "0.0"} км/ч',
+                          style: VelassoTheme.tabularMetricStyle.copyWith(
+                            fontSize: 12,
+                            color: c.mutedInk,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${formatDistance(r.distanceM)} · ${formatDuration(r.durationSec)} · ${r.avgSpeedKmh?.toStringAsFixed(1) ?? "0.0"} км/ч',
-                    style: VelassoTheme.tabularMetricStyle.copyWith(
-                      fontSize: 13,
-                      color: c.mutedInk,
+                        if (r.capturedAreaM2 > 0) ...<Widget>[
+                          const SizedBox(height: 4),
+                          Text(
+                            '+${formatArea(r.capturedAreaM2)}'
+                            '${r.stolenAreaM2 > 0 ? " · отбито ${formatArea(r.stolenAreaM2)}" : ""}',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(
+                              fontSize: 12,
+                              color: c.emerald,
+                            ),
+                          ),
+                        ] else ...<Widget>[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Незамкнутый трек (${r.startFinishGapM.round()} м)',
+                            style: TextStyle(fontSize: 11, color: c.mutedInk),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  if (r.capturedAreaM2 > 0) ...<Widget>[
-                    const SizedBox(height: 6),
-                    Text(
-                      '+${formatArea(r.capturedAreaM2)} территории'
-                      '${r.stolenAreaM2 > 0 ? " · отбито ${formatArea(r.stolenAreaM2)}" : ""}',
-                      style: VelassoTheme.tabularMetricStyle.copyWith(
-                        fontSize: 13,
-                        color: c.emerald,
-                      ),
-                    ),
-                  ],
+                  const SizedBox(width: 12),
+                  RouteMiniMapPreview(
+                    points: r.routePoints,
+                    polygons: r.polygons,
+                    width: 72,
+                    height: 72,
+                    lineColor: c.cyan,
+                    fillColor: r.capturedAreaM2 > 0 ? c.emerald : c.mutedInk,
+                  ),
                 ],
               ),
             ),
@@ -289,6 +321,14 @@ class _RidesList extends StatelessWidget {
         );
       },
     );
+  }
+  String _formatShortRideDate(DateTime dt) {
+    final local = dt.toLocal();
+    final d = local.day.toString().padLeft(2, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final h = local.hour.toString().padLeft(2, '0');
+    final min = local.minute.toString().padLeft(2, '0');
+    return '$d.$m · $h:$min';
   }
 }
 
@@ -525,6 +565,54 @@ class _RideDetailPane extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 14),
+
+            if (ride.routePoints.length >= 2 || ride.polygons.isNotEmpty) ...<Widget>[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      RouteMiniMapPreview(
+                        points: ride.routePoints,
+                        polygons: ride.polygons,
+                        width: double.infinity,
+                        height: 184,
+                        showEndpoints: true,
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 14,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Text(
+                            'Старт–финиш: ${ride.startFinishGapM.round()} м',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(
+                              fontSize: 12,
+                              color: c.mutedInk,
+                            ),
+                          ),
+                          Wrap(
+                            spacing: 12,
+                            children: <Widget>[
+                              _ChartLegendPill(color: c.emerald, label: 'Старт'),
+                              const _ChartLegendPill(
+                                color: Color(0xFFEA580C),
+                                label: 'Финиш',
+                              ),
+                              _ChartLegendPill(color: c.cyan, label: 'Маршрут'),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
 
             // Fixed-height responsive grid (no giant empty stretched boxes)
             LayoutBuilder(

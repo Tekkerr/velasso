@@ -22,6 +22,8 @@ class RiderProfile {
     this.totalAreaM2 = 0,
     this.totalDistanceM = 0,
     this.isAdmin = false,
+    this.isPublicProfile = false,
+    this.isQa = false,
     this.seasonPoints = 0,
     this.totalPoints = 0,
     this.maxRadiusKm = 0,
@@ -36,6 +38,8 @@ class RiderProfile {
   final double totalAreaM2;
   final double totalDistanceM;
   final bool isAdmin;
+  final bool isPublicProfile;
+  final bool isQa;
   final int seasonPoints;
   final int totalPoints;
   final double maxRadiusKm;
@@ -52,6 +56,8 @@ class RiderProfile {
       totalAreaM2: (json['total_area_m2'] as num?)?.toDouble() ?? 0,
       totalDistanceM: (json['total_distance_m'] as num?)?.toDouble() ?? 0,
       isAdmin: json['is_admin'] == true,
+      isPublicProfile: json['is_public_profile'] == true,
+      isQa: json['is_qa'] == true,
       seasonPoints: (json['season_points'] as num?)?.toInt() ?? 0,
       totalPoints: (json['total_points'] as num?)?.toInt() ?? 0,
       maxRadiusKm: (json['max_radius_km'] as num?)?.toDouble() ?? 0,
@@ -134,6 +140,7 @@ class TerritoryFeature {
     required this.polygons,
     this.subtitle,
     this.ageDays = 0,
+    this.isPublicProfile = false,
   });
 
   final String id;
@@ -144,6 +151,7 @@ class TerritoryFeature {
   final List<List<List<LatLngPoint>>> polygons;
   final String? subtitle;
   final double ageDays;
+  final bool isPublicProfile;
 
   TerritoryFreshness get freshness {
     if (ageDays <= 14) return TerritoryFreshness.fresh;
@@ -206,6 +214,9 @@ class RideRecord {
     this.maxHr,
     this.avgPowerW,
     this.avgCadence,
+    this.startFinishGapM = 0,
+    this.routePoints = const <LatLngPoint>[],
+    this.polygons = const <List<List<LatLngPoint>>>[],
   });
 
   final String id;
@@ -224,9 +235,16 @@ class RideRecord {
   final int? maxHr;
   final int? avgPowerW;
   final int? avgCadence;
+  final double startFinishGapM;
+  final List<LatLngPoint> routePoints;
+  final List<List<List<LatLngPoint>>> polygons;
   final List<TelemetrySample> telemetrySamples;
 
-  factory RideRecord.fromJson(Map<String, dynamic> json) {
+  factory RideRecord.fromJson(
+    Map<String, dynamic> json, {
+    List<LatLngPoint> routePoints = const <LatLngPoint>[],
+    List<List<List<LatLngPoint>>> polygons = const <List<List<LatLngPoint>>>[],
+  }) {
     final rawSamples = json['telemetry_samples'];
     final samples = <TelemetrySample>[];
     if (rawSamples is List) {
@@ -255,6 +273,9 @@ class RideRecord {
       maxHr: (json['max_hr'] as num?)?.toInt(),
       avgPowerW: (json['avg_power_w'] as num?)?.toInt(),
       avgCadence: (json['avg_cadence'] as num?)?.toInt(),
+      startFinishGapM: (json['start_finish_gap_m'] as num?)?.toDouble() ?? 0,
+      routePoints: routePoints,
+      polygons: polygons,
       telemetrySamples: samples,
     );
   }
@@ -365,6 +386,7 @@ class TournamentEntry {
     required this.totalDistanceM,
     required this.closedRidesCount,
     this.clubName,
+    this.isPublicProfile = false,
   });
 
   final int rank;
@@ -373,6 +395,7 @@ class TournamentEntry {
   final String displayName;
   final String colorHex;
   final String? clubName;
+  final bool isPublicProfile;
   final int seasonPoints;
   final int totalPoints;
   final int dailyPoints;
@@ -385,10 +408,11 @@ class TournamentEntry {
     return TournamentEntry(
       rank: (json['rank'] as num?)?.toInt() ?? 0,
       id: json['id'] as String? ?? '',
-      username: json['username'] as String? ?? 'rider',
+      username: json['username'] as String? ?? '',
       displayName: json['display_name'] as String? ?? 'Райдер',
       colorHex: json['color_hex'] as String? ?? '#10B981',
       clubName: json['club_name'] as String?,
+      isPublicProfile: json['is_public_profile'] == true,
       seasonPoints: (json['season_points'] as num?)?.toInt() ?? 0,
       totalPoints: (json['total_points'] as num?)?.toInt() ?? 0,
       dailyPoints: (json['daily_points'] as num?)?.toInt() ?? 0,
@@ -396,6 +420,100 @@ class TournamentEntry {
       totalAreaM2: (json['total_area_m2'] as num?)?.toDouble() ?? 0,
       totalDistanceM: (json['total_distance_m'] as num?)?.toDouble() ?? 0,
       closedRidesCount: (json['closed_rides_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+@immutable
+class ClubMapMember {
+  const ClubMapMember({
+    required this.id,
+    required this.displayName,
+    required this.username,
+    required this.isPublicProfile,
+    required this.colorHex,
+    required this.totalAreaM2,
+    required this.seasonPoints,
+  });
+
+  final String id;
+  final String displayName;
+  final String username;
+  final bool isPublicProfile;
+  final String colorHex;
+  final double totalAreaM2;
+  final int seasonPoints;
+
+  factory ClubMapMember.fromJson(Map<String, dynamic> json) {
+    return ClubMapMember(
+      id: json['id'] as String? ?? '',
+      displayName: json['display_name'] as String? ?? 'Райдер',
+      username: json['username'] as String? ?? '',
+      isPublicProfile: json['is_public_profile'] == true,
+      colorHex: json['color_hex'] as String? ?? '#10B981',
+      totalAreaM2: (json['total_area_m2'] as num?)?.toDouble() ?? 0,
+      seasonPoints: (json['season_points'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+@immutable
+class ClubMapOverview {
+  const ClubMapOverview({
+    required this.id,
+    required this.name,
+    required this.slug,
+    required this.colorHex,
+    required this.membersCount,
+    required this.activeRidersCount,
+    required this.areaM2,
+    required this.seasonPoints,
+    required this.totalDistanceM,
+    required this.members,
+    this.bbox,
+  });
+
+  final String id;
+  final String name;
+  final String slug;
+  final String colorHex;
+  final int membersCount;
+  final int activeRidersCount;
+  final double areaM2;
+  final int seasonPoints;
+  final double totalDistanceM;
+  final List<double>? bbox;
+  final List<ClubMapMember> members;
+
+  factory ClubMapOverview.fromJson(Map<String, dynamic> json) {
+    final rawBbox = json['bbox'];
+    List<double>? parsedBbox;
+    if (rawBbox is List && rawBbox.length == 4) {
+      parsedBbox = rawBbox
+          .map((e) => (e as num?)?.toDouble() ?? 0)
+          .toList(growable: false);
+    }
+    final rawMembers = json['members'];
+    final members = <ClubMapMember>[];
+    if (rawMembers is List) {
+      for (final item in rawMembers) {
+        if (item is Map) {
+          members.add(ClubMapMember.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return ClubMapOverview(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? 'Велоклуб',
+      slug: json['slug'] as String? ?? '',
+      colorHex: json['color_hex'] as String? ?? '#059669',
+      membersCount: (json['members_count'] as num?)?.toInt() ?? 0,
+      activeRidersCount: (json['active_riders_count'] as num?)?.toInt() ?? 0,
+      areaM2: (json['club_area_m2'] as num?)?.toDouble() ?? 0,
+      seasonPoints: (json['season_points'] as num?)?.toInt() ?? 0,
+      totalDistanceM: (json['total_distance_m'] as num?)?.toDouble() ?? 0,
+      bbox: parsedBbox,
+      members: members,
     );
   }
 }
@@ -428,6 +546,7 @@ class AdminRideItem {
     required this.stolenAreaM2,
     required this.startFinishGapM,
     required this.isArchived,
+    this.isQa = false,
     this.avgSpeedKmh,
   });
 
@@ -446,6 +565,7 @@ class AdminRideItem {
   final double stolenAreaM2;
   final double startFinishGapM;
   final bool isArchived;
+  final bool isQa;
 
   factory AdminRideItem.fromJson(Map<String, dynamic> json) {
     return AdminRideItem(
@@ -465,6 +585,7 @@ class AdminRideItem {
       stolenAreaM2: (json['stolen_area_m2'] as num?)?.toDouble() ?? 0,
       startFinishGapM: (json['start_finish_gap_m'] as num?)?.toDouble() ?? 0,
       isArchived: json['is_archived'] == true,
+      isQa: json['is_qa'] == true,
     );
   }
 }
@@ -479,6 +600,7 @@ class AdminDashboardData {
     required this.archivedRides,
     required this.activeTerritories,
     required this.rides,
+    this.qaActiveRides = 0,
   });
 
   final int totalUsers;
@@ -487,6 +609,7 @@ class AdminDashboardData {
   final int openRides;
   final int archivedRides;
   final int activeTerritories;
+  final int qaActiveRides;
   final List<AdminRideItem> rides;
 
   factory AdminDashboardData.fromJson(Map<String, dynamic> json) {
@@ -509,6 +632,7 @@ class AdminDashboardData {
       openRides: (stats['open_rides'] as num?)?.toInt() ?? 0,
       archivedRides: (stats['archived_rides'] as num?)?.toInt() ?? 0,
       activeTerritories: (stats['active_territories'] as num?)?.toInt() ?? 0,
+      qaActiveRides: (stats['qa_active_rides'] as num?)?.toInt() ?? 0,
       rides: rides,
     );
   }
@@ -528,6 +652,7 @@ class RiderShowcase {
     required this.fullPolygons,
     required this.rides,
     this.clubName,
+    this.isPublicProfile = false,
   });
 
   final String userId;
@@ -535,6 +660,7 @@ class RiderShowcase {
   final String displayName;
   final String colorHex;
   final String? clubName;
+  final bool isPublicProfile;
   final double activeAreaM2;
   final double fullUnclippedAreaM2;
   final double totalDistanceM;

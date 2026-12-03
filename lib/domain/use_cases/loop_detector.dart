@@ -5,12 +5,14 @@ import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/track_point.dart';
 
 const double defaultMaxClosureGapMeters = 300.0;
-const double minLoopAreaM2 = 500.0;
+const double minSmartArcRouteMeters = 1000.0;
+const double maxSmartArcGapRatio = 0.25;
+const double minLoopAreaM2 = 1500.0;
 const double maxLoopAreaM2 = 10000000000.0; // 10,000 km^2 technical anti-GPS-glitch cap
-const double minLoopAverageWidthMeters = 12.0;
+const double minLoopAverageWidthMeters = 16.0;
 const double _earthRadiusM = 6371000.0;
 const double _clipperScale = 100.0; // 1 cm integer precision, safe for JS 53-bit ints
-const double _corridorBufferMeters = 6.2; // 12.4m total width merges <12m out-and-back strips
+const double _corridorBufferMeters = 8.2; // ~16.4m total width strips parallel bridge/road passes
 
 double _degToRad(double deg) => deg * math.pi / 180.0;
 
@@ -25,6 +27,14 @@ double haversineDistanceMeters(LatLngPoint a, LatLngPoint b) {
       math.cos(lat1) * math.cos(lat2) * math.sin(dLng / 2) * math.sin(dLng / 2);
   final c = 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h));
   return _earthRadiusM * c;
+}
+
+double _polylineLengthMeters(List<LatLngPoint> points) {
+  var total = 0.0;
+  for (var i = 0; i < points.length - 1; i++) {
+    total += haversineDistanceMeters(points[i], points[i + 1]);
+  }
+  return total;
 }
 
 /// Computes polygon area in square meters using local equirectangular projection
@@ -118,9 +128,10 @@ double _perpendicularDistanceMeters(
   return math.sqrt(rx * rx + ry * ry);
 }
 
-/// Detects closed street loops strictly when start and finish are within
-/// [maxClosureGapMeters] (default 300 m), using Clipper2 morphological corridor
-/// buffering (`ClipperOffset` + `PolyTree64`) to strip narrow out-and-back tails.
+/// Detects closed street loops under the Smart Arc rule:
+/// closes when start-to-finish gap <= [maxClosureGapMeters] (300 m) OR when
+/// total distance >= 1,000 m and gap <= 25% of route distance, using Clipper2
+/// morphological corridor buffering (`ClipperOffset` + `PolyTree64`).
 LoopCaptureResult detectStreetLoop(
   List<LatLngPoint> rawPoints, {
   double maxClosureGapMeters = defaultMaxClosureGapMeters,
@@ -131,7 +142,12 @@ LoopCaptureResult detectStreetLoop(
   }
 
   final gap = haversineDistanceMeters(deduped.first, deduped.last);
-  if (gap > maxClosureGapMeters) {
+  final routeMeters = _polylineLengthMeters(deduped);
+  final isProximity = gap <= maxClosureGapMeters;
+  final isSmartArc =
+      routeMeters >= minSmartArcRouteMeters && gap <= routeMeters * maxSmartArcGapRatio;
+
+  if (!isProximity && !isSmartArc) {
     return LoopNotClosed(gapMeters: gap);
   }
 
@@ -157,7 +173,10 @@ LoopCaptureResult detectStreetLoop(
   return LoopCaptured(
     polygons: faces,
     areaM2: totalAreaM2,
-    reason: LoopClosureReason.startFinishProximity,
+    reason: isProximity
+        ? LoopClosureReason.startFinishProximity
+        : LoopClosureReason.smartArcChord,
+    closingChord: isProximity ? null : (deduped.last, deduped.first),
   );
 }
 

@@ -8,6 +8,7 @@ import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/domain/use_cases/loop_detector.dart';
 
 class MapViewModel extends ChangeNotifier {
   MapViewModel({
@@ -15,8 +16,10 @@ class MapViewModel extends ChangeNotifier {
     this.onRideSubmitted,
   }) : _repo = repository {
     _authSub = _repo.authChanges.listen((_) {
+      _refreshCurrentViewerRole();
       notifyListeners();
     });
+    _refreshCurrentViewerRole();
   }
 
   final VelassoRepository _repo;
@@ -27,6 +30,19 @@ class MapViewModel extends ChangeNotifier {
   double _lastMinLat = 41.0;
   double _lastMaxLng = 95.0;
   double _lastMaxLat = 68.0;
+  bool _isCurrentUserAdmin = false;
+
+  Future<void> _refreshCurrentViewerRole() async {
+    if (!_repo.isAuthenticated) {
+      _isCurrentUserAdmin = false;
+      return;
+    }
+    try {
+      final profile = await _repo.fetchCurrentProfile();
+      _isCurrentUserAdmin = profile?.isAdmin == true;
+      notifyListeners();
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -54,6 +70,12 @@ class MapViewModel extends ChangeNotifier {
   TerritoryFeature? _selectedTerritory;
   TerritoryFeature? get selectedTerritory => _selectedTerritory;
 
+  List<ClubMapOverview> _clubs = const <ClubMapOverview>[];
+  List<ClubMapOverview> get clubs => _clubs;
+
+  ClubMapOverview? _selectedClub;
+  ClubMapOverview? get selectedClub => _selectedClub;
+
   RiderShowcase? _inspectedRider;
   RiderShowcase? get inspectedRider => _inspectedRider;
 
@@ -80,6 +102,17 @@ class MapViewModel extends ChangeNotifier {
 
   bool get isCloudConfigured => _repo.isCloudConfigured;
   bool get isAuthenticated => _repo.isAuthenticated;
+  String? get currentUserId => _repo.currentUserId;
+  bool get isCurrentUserAdmin => _isCurrentUserAdmin;
+
+  bool canInspectFeatureRoutes(TerritoryFeature feature) {
+    if (_layerMode != MapLayerMode.players || feature.id.isEmpty) {
+      return false;
+    }
+    return feature.isPublicProfile ||
+        feature.id == _repo.currentUserId ||
+        _isCurrentUserAdmin;
+  }
 
   double get visibleAreaM2 => _territories.fold<double>(
         0,
@@ -111,6 +144,13 @@ class MapViewModel extends ChangeNotifier {
         maxLat: _lastMaxLat,
         mode: _layerMode,
       );
+      if (_layerMode == MapLayerMode.clubs) {
+        _clubs = await _repo.fetchClubsOverview();
+        if (_selectedClub != null) {
+          _selectedClub =
+              _clubs.where((cl) => cl.id == _selectedClub!.id).firstOrNull;
+        }
+      }
     } catch (e) {
       _errorMessage = 'Не удалось загрузить карту территорий: $e';
     } finally {
@@ -123,12 +163,31 @@ class MapViewModel extends ChangeNotifier {
     if (_layerMode == mode) return;
     _layerMode = mode;
     _selectedTerritory = null;
+    if (mode != MapLayerMode.clubs) {
+      _selectedClub = null;
+    }
     notifyListeners();
     await loadTerritories();
   }
 
   void selectTerritory(TerritoryFeature? feature) {
     _selectedTerritory = feature;
+    if (_layerMode == MapLayerMode.clubs && feature != null) {
+      _selectedClub = _clubs.where((cl) => cl.id == feature.id).firstOrNull;
+    } else if (feature == null) {
+      _selectedClub = null;
+    }
+    notifyListeners();
+  }
+
+  void selectClub(ClubMapOverview? club) {
+    _selectedClub = club;
+    if (club != null) {
+      _selectedTerritory =
+          _territories.where((t) => t.id == club.id).firstOrNull;
+    } else {
+      _selectedTerritory = null;
+    }
     notifyListeners();
   }
 
@@ -284,12 +343,16 @@ class MapViewModel extends ChangeNotifier {
 
   String describePendingLoop(LoopCaptureResult loop) {
     return switch (loop) {
-      LoopCaptured(:final areaM2, :final reason) => switch (reason) {
+      LoopCaptured(:final areaM2, :final reason, :final closingChord) => switch (reason) {
           LoopClosureReason.startFinishProximity =>
             'Круг замкнут (старт–финиш ≤ 300 м): ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+          LoopClosureReason.smartArcChord =>
+            'Умная дуга замкнута по прямой'
+                '${closingChord != null ? " (${(haversineDistanceMeters(closingChord.$1, closingChord.$2) / 1000).toStringAsFixed(1)} км ≤ 25%)" : ""}'
+                ': ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
         },
       LoopNotClosed(:final gapMeters) =>
-        'Контур не замкнут (старт–финиш ${gapMeters.isFinite ? "${gapMeters.round()} м" : "> 300 м"}). Трек сохранится в «Заезды» без захвата карты.',
+        'Контур не замкнут (разрыв ${gapMeters.isFinite ? "${gapMeters.round()} м" : "открытый"}, > 300 м и > 25% пути). Трек сохранится в «Заезды» без захвата карты.',
       LoopExceedsLimit(:final areaM2) =>
         'Площадь петли ${(areaM2 / 1000000).toStringAsFixed(1)} км² превышает технический лимит.',
     };

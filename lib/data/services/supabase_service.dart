@@ -279,14 +279,14 @@ class SupabaseService {
       final id = isClubs
           ? (props['club_id'] as String? ?? '')
           : (props['user_id'] as String? ?? '');
+      final rawUsername = (props['username'] as String? ?? '').trim();
       final title = isClubs
           ? (props['name'] as String? ?? 'Велоклуб')
           : (props['display_name'] as String? ??
-              props['username'] as String? ??
-              'Райдер');
+              (rawUsername.isNotEmpty ? rawUsername : 'Райдер'));
       final subtitle = isClubs
           ? 'Участников с территорией: ${props['members_count'] ?? 1}'
-          : '@${props['username'] ?? 'rider'}';
+          : (rawUsername.isNotEmpty ? '@$rawUsername' : 'Закрытый профиль');
 
       result.add(
         TerritoryFeature(
@@ -297,6 +297,7 @@ class SupabaseService {
           areaM2: (props['area_m2'] as num?)?.toDouble() ?? 0,
           polygons: polygons,
           ageDays: (props['age_days'] as num?)?.toDouble() ?? 0,
+          isPublicProfile: isClubs || props['is_public_profile'] == true,
         ),
       );
     }
@@ -445,10 +446,11 @@ class SupabaseService {
 
     return RiderShowcase(
       userId: map['user_id'] as String? ?? userId,
-      username: map['username'] as String? ?? 'rider',
+      username: map['username'] as String? ?? '',
       displayName: map['display_name'] as String? ?? 'Райдер',
       colorHex: map['color_hex'] as String? ?? '#10B981',
       clubName: map['club_name'] as String?,
+      isPublicProfile: map['is_public_profile'] == true,
       activeAreaM2: (map['active_area_m2'] as num?)?.toDouble() ?? 0,
       fullUnclippedAreaM2: (map['full_unclipped_area_m2'] as num?)?.toDouble() ?? 0,
       totalDistanceM: (map['total_distance_m'] as num?)?.toDouble() ?? 0,
@@ -460,6 +462,16 @@ class SupabaseService {
           : const <List<List<LatLngPoint>>>[],
       rides: rides,
     );
+  }
+
+  Future<List<ClubMapOverview>> fetchClubsOverview() async {
+    if (!_initialized) return const <ClubMapOverview>[];
+    final raw = await _client.rpc<dynamic>('get_clubs_leaderboard_and_members');
+    if (raw is! List) return const <ClubMapOverview>[];
+    return raw
+        .whereType<Map<dynamic, dynamic>>()
+        .map((row) => ClubMapOverview.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
   }
 
   Future<TournamentStandings> fetchTournamentStandings() async {
@@ -514,16 +526,29 @@ class SupabaseService {
     final user = currentUser;
     if (!_initialized || user == null) return const <RideRecord>[];
 
-    final rows = await _client
-        .from('rides')
-        .select()
-        .eq('user_id', user.id)
-        .order('started_at', ascending: false)
-        .limit(40);
+    final raw = await _client.rpc<dynamic>(
+      'get_my_rides',
+      params: <String, dynamic>{'p_limit': 60},
+    );
+    if (raw is! List) return const <RideRecord>[];
 
-    return rows
-        .map((row) => RideRecord.fromJson(Map<String, dynamic>.from(row)))
-        .toList(growable: false);
+    return raw.whereType<Map<dynamic, dynamic>>().map((item) {
+      final row = Map<String, dynamic>.from(item);
+      final routeGeom = row['route_geojson'] is Map
+          ? Map<String, dynamic>.from(row['route_geojson'] as Map)
+          : null;
+      final polyGeom = row['polygon_geojson'] is Map
+          ? Map<String, dynamic>.from(row['polygon_geojson'] as Map)
+          : null;
+      return RideRecord.fromJson(
+        row,
+        routePoints:
+            routeGeom != null ? parseGeoJsonLineString(routeGeom) : const <LatLngPoint>[],
+        polygons: polyGeom != null
+            ? parseGeoJsonPolygonsWithHoles(polyGeom)
+            : const <List<List<LatLngPoint>>>[],
+      );
+    }).toList(growable: false);
   }
 
   Future<void> deleteRide(String rideId) async {
@@ -562,26 +587,41 @@ class SupabaseService {
   Future<void> updateProfile({
     required String displayName,
     required String colorHex,
+    bool? isPublicProfile,
   }) async {
     final user = currentUser;
     if (user == null) return;
 
-    await _client.from('profiles').update(<String, dynamic>{
+    final payload = <String, dynamic>{
       'display_name': displayName.trim(),
       'color_hex': colorHex,
-    }).eq('id', user.id);
+    };
+    if (isPublicProfile != null) {
+      payload['is_public_profile'] = isPublicProfile;
+    }
+
+    await _client.from('profiles').update(payload).eq('id', user.id);
   }
 
   Future<List<RiderProfile>> fetchLeaderboard() async {
     if (!_initialized) return const <RiderProfile>[];
-    final rows = await _client
-        .from('profiles')
-        .select('*, clubs!profiles_club_id_fkey(name)')
-        .order('total_area_m2', ascending: false)
-        .limit(20);
-
-    return rows
-        .map((row) => RiderProfile.fromJson(Map<String, dynamic>.from(row)))
+    final standings = await fetchTournamentStandings();
+    return standings.entries
+        .map(
+          (e) => RiderProfile(
+            id: e.id,
+            username: e.username,
+            displayName: e.displayName,
+            colorHex: e.colorHex,
+            clubName: e.clubName,
+            totalAreaM2: e.totalAreaM2,
+            totalDistanceM: e.totalDistanceM,
+            isPublicProfile: e.isPublicProfile,
+            seasonPoints: e.seasonPoints,
+            totalPoints: e.totalPoints,
+            maxRadiusKm: e.maxRadiusKm,
+          ),
+        )
         .toList(growable: false);
   }
 
