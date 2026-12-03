@@ -34,19 +34,37 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   CameraPosition? _savedCamera;
   bool _isAppPaused = false;
   bool _hasUserLocation = false;
+  String? _lastFocusedShowcaseKey;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.viewModel.addListener(_onViewModelChanged);
     widget.viewModel.loadTerritories();
   }
 
   @override
   void dispose() {
     _cameraDebounce?.cancel();
+    widget.viewModel.removeListener(_onViewModelChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onViewModelChanged() {
+    final showcase = widget.viewModel.inspectedRider;
+    if (showcase == null) {
+      _lastFocusedShowcaseKey = null;
+      return;
+    }
+    final key = '${showcase.userId}:${widget.viewModel.selectedShowcaseRideId ?? "all"}';
+    if (key != _lastFocusedShowcaseKey && _mapController != null) {
+      _lastFocusedShowcaseKey = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusInspectedRider();
+      });
+    }
   }
 
   @override
@@ -76,6 +94,90 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   List<Layer> _buildMapLayers(VelassoColors c) {
     final layers = <Layer>[];
+    final showcase = widget.viewModel.inspectedRider;
+
+    if (showcase != null) {
+      final selectedRideId = widget.viewModel.selectedShowcaseRideId;
+      final selectedRide = selectedRideId != null
+          ? showcase.rides.where((r) => r.id == selectedRideId).firstOrNull
+          : null;
+
+      final displayPolys = (selectedRide != null && selectedRide.polygons.isNotEmpty)
+          ? selectedRide.polygons
+          : showcase.fullPolygons;
+
+      if (displayPolys.isNotEmpty) {
+        final polyFeatures = displayPolys
+            .where((rings) => rings.isNotEmpty)
+            .map(
+              (polyRings) => Feature<Polygon>(
+                geometry: Polygon.from(
+                  polyRings
+                      .map(
+                        (ring) => ring
+                            .map((p) => Geographic(lon: p.lng, lat: p.lat))
+                            .toList(growable: false),
+                      )
+                      .toList(growable: false),
+                ),
+              ),
+            )
+            .toList(growable: false);
+        if (polyFeatures.isNotEmpty) {
+          final riderColor = _parseHexColor(showcase.colorHex, fallback: c.emerald);
+          layers.add(
+            PolygonLayer(
+              id: 'showcase-territory',
+              polygons: polyFeatures,
+              color: Literal(riderColor.withValues(alpha: 0.30)),
+              outlineColor: Literal(riderColor),
+            ),
+          );
+        }
+      }
+
+      final secondaryLines = <Feature<LineString>>[];
+      final primaryLines = <Feature<LineString>>[];
+
+      for (final ride in showcase.rides) {
+        if (ride.routePoints.length < 2) continue;
+        final feature = Feature<LineString>(
+          geometry: LineString.from(
+            ride.routePoints
+                .map((p) => Geographic(lon: p.lng, lat: p.lat))
+                .toList(growable: false),
+          ),
+        );
+        if (selectedRideId == null || ride.id == selectedRideId) {
+          primaryLines.add(feature);
+        } else {
+          secondaryLines.add(feature);
+        }
+      }
+
+      if (secondaryLines.isNotEmpty) {
+        layers.add(
+          PolylineLayer(
+            id: 'showcase-routes-secondary',
+            polylines: secondaryLines,
+            color: Literal(c.cyan.withValues(alpha: 0.32)),
+            width: const Literal(2.5),
+          ),
+        );
+      }
+      if (primaryLines.isNotEmpty) {
+        layers.add(
+          PolylineLayer(
+            id: 'showcase-routes-primary',
+            polylines: primaryLines,
+            color: Literal(c.cyan),
+            width: Literal(selectedRideId != null ? 4.5 : 3.2),
+          ),
+        );
+      }
+      return layers;
+    }
+
     final territories = widget.viewModel.territories;
     final byId = <String, TerritoryFeature>{};
     final territoryFeatures = <Feature<Polygon>>[];
@@ -133,8 +235,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     final pending = widget.viewModel.pendingImport;
     if (pending != null) {
-      final isArchival = widget.viewModel.isRideArchival(pending.ride.startedAt);
-      if (pending.loopResult case final LoopCaptured captured when !isArchival) {
+      final canClaim = widget.viewModel.canRideClaimTerritory(pending.ride);
+      if (pending.loopResult case final LoopCaptured captured when canClaim) {
         final previewPolys = captured.polygons
             .map(
               (ring) => Feature<Polygon>(
@@ -154,6 +256,24 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             outlineColor: Literal(c.emerald),
           ),
         );
+        if (captured.closingChord case final chord?) {
+          layers.add(
+            PolylineLayer(
+              id: 'pending-closing-chord',
+              polylines: <Feature<LineString>>[
+                Feature<LineString>(
+                  geometry: LineString.from(<Geographic>[
+                    Geographic(lon: chord.$1.lng, lat: chord.$1.lat),
+                    Geographic(lon: chord.$2.lng, lat: chord.$2.lat),
+                  ]),
+                ),
+              ],
+              color: Literal(c.emerald),
+              width: const Literal(3),
+              dashArray: const Literal<List<num>>(<num>[2, 2]),
+            ),
+          );
+        }
       }
 
       final routeCoords = pending.ride.points
@@ -187,6 +307,52 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     ctrl.animateCamera(
       CameraUpdate.points(pts, padding: const EdgeInsets.all(64), maxZoom: 15.5),
     );
+  }
+
+  void _focusInspectedRider() {
+    final showcase = widget.viewModel.inspectedRider;
+    final ctrl = _mapController;
+    if (showcase == null || ctrl == null) return;
+
+    final selectedId = widget.viewModel.selectedShowcaseRideId;
+    final pts = <Geographic>[];
+
+    if (selectedId != null) {
+      final ride = showcase.rides.where((r) => r.id == selectedId).firstOrNull;
+      if (ride != null) {
+        for (final p in ride.routePoints) {
+          pts.add(Geographic(lon: p.lng, lat: p.lat));
+        }
+      }
+    }
+    if (pts.isEmpty) {
+      for (final ride in showcase.rides) {
+        for (final p in ride.routePoints) {
+          pts.add(Geographic(lon: p.lng, lat: p.lat));
+        }
+      }
+    }
+    if (pts.isEmpty) {
+      for (final poly in showcase.fullPolygons) {
+        for (final ring in poly) {
+          for (final p in ring) {
+            pts.add(Geographic(lon: p.lng, lat: p.lat));
+          }
+        }
+      }
+    }
+    if (pts.isEmpty) return;
+
+    ctrl.animateCamera(
+      CameraUpdate.points(pts, padding: const EdgeInsets.all(64), maxZoom: 14.5),
+    );
+  }
+
+  Color _parseHexColor(String hex, {required Color fallback}) {
+    final clean = hex.replaceFirst('#', '');
+    final parsed = clean.length == 6 ? int.tryParse(clean, radix: 16) : null;
+    if (parsed == null) return fallback;
+    return Color(0xFF000000 | parsed);
   }
 
   Future<void> _trySilentAutoLocate() async {
@@ -295,7 +461,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       ),
                       onMapCreated: (controller) {
                         _mapController = controller;
-                        _trySilentAutoLocate();
+                        if (widget.viewModel.inspectedRider != null) {
+                          _onViewModelChanged();
+                        } else {
+                          _trySilentAutoLocate();
+                        }
                       },
                       onCameraMoveEnd: (_) => _onCameraMoveEnd(),
                       layers: _buildMapLayers(c),
@@ -467,19 +637,45 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               onDismiss: vm.clearPendingImport,
                             ),
                           ),
-                        if (vm.selectedTerritory != null && vm.pendingImport == null)
+                        if (vm.selectedTerritory != null &&
+                            vm.pendingImport == null &&
+                            vm.inspectedRider == null)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: _SelectedTerritoryCard(
                               feature: vm.selectedTerritory!,
+                              canInspectRoutes: vm.layerMode == MapLayerMode.players &&
+                                  vm.selectedTerritory!.id.isNotEmpty,
+                              onInspectRoutes: () =>
+                                  vm.inspectRider(vm.selectedTerritory!.id),
                               onClose: () => vm.selectTerritory(null),
+                            ),
+                          ),
+                        if (vm.isLoadingShowcase)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 8),
+                            child: Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(14),
+                                child: Row(
+                                  children: <Widget>[
+                                    SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    ),
+                                    SizedBox(width: 12),
+                                    Text('Загружаем маршруты и полную территорию...'),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         if (vm.pendingImport != null)
                           _PendingRideSheet(
                             prepared: vm.pendingImport!,
                             loopMessage: vm.describePendingImport(vm.pendingImport!),
-                            isArchival: vm.isRideArchival(vm.pendingImport!.ride.startedAt),
+                            isArchival: !vm.canRideClaimTerritory(vm.pendingImport!.ride),
                             isSubmitting: vm.isSubmitting,
                             isAuthenticated: vm.isAuthenticated,
                             onZoomToLoop: _focusPendingRide,
@@ -487,6 +683,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             onSubmit: vm.isAuthenticated
                                 ? vm.submitPendingImport
                                 : () => context.go('/profile'),
+                          )
+                        else if (vm.inspectedRider != null)
+                          _RiderShowcaseSheet(
+                            showcase: vm.inspectedRider!,
+                            selectedRideId: vm.selectedShowcaseRideId,
+                            isCompact: isNarrow,
+                            onSelectRide: vm.selectShowcaseRide,
+                            onFocus: _focusInspectedRider,
+                            onClose: vm.clearInspectedRider,
                           )
                         else
                           _ImportActionBar(
@@ -837,10 +1042,14 @@ class _PendingRideSheet extends StatelessWidget {
 class _SelectedTerritoryCard extends StatelessWidget {
   const _SelectedTerritoryCard({
     required this.feature,
+    required this.canInspectRoutes,
+    required this.onInspectRoutes,
     required this.onClose,
   });
 
   final TerritoryFeature feature;
+  final bool canInspectRoutes;
+  final VoidCallback onInspectRoutes;
   final VoidCallback onClose;
 
   @override
@@ -892,17 +1101,186 @@ class _SelectedTerritoryCard extends StatelessWidget {
                 ],
               ),
             ),
-            Text(
-              formatArea(feature.areaM2),
-              style: VelassoTheme.tabularMetricStyle.copyWith(
-                fontSize: 15,
-                color: c.emerald,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  formatArea(feature.areaM2),
+                  style: VelassoTheme.tabularMetricStyle.copyWith(
+                    fontSize: 15,
+                    color: c.emerald,
+                  ),
+                ),
+                if (canInspectRoutes) ...<Widget>[
+                  const SizedBox(height: 4),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: onInspectRoutes,
+                    icon: const Icon(Icons.route_outlined, size: 15),
+                    label: const Text('Маршруты', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ],
             ),
             IconButton(
               onPressed: onClose,
               icon: const Icon(Icons.close, size: 18),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RiderShowcaseSheet extends StatelessWidget {
+  const _RiderShowcaseSheet({
+    required this.showcase,
+    required this.selectedRideId,
+    required this.isCompact,
+    required this.onSelectRide,
+    required this.onFocus,
+    required this.onClose,
+  });
+
+  final RiderShowcase showcase;
+  final String? selectedRideId;
+  final bool isCompact;
+  final ValueChanged<String?> onSelectRide;
+  final VoidCallback onFocus;
+  final VoidCallback onClose;
+
+  Color _parseColor(String hex, Color fallback) {
+    final clean = hex.replaceFirst('#', '');
+    final parsed = clean.length == 6 ? int.tryParse(clean, radix: 16) : null;
+    if (parsed == null) return fallback;
+    return Color(0xFF000000 | parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    final riderColor = _parseColor(showcase.colorHex, c.emerald);
+
+    return Card(
+      child: Padding(
+        padding: EdgeInsets.all(isCompact ? 12 : 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: riderColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        showcase.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: c.ink,
+                        ),
+                      ),
+                      Text(
+                        '@${showcase.username}${showcase.clubName != null ? " · ${showcase.clubName}" : ""} · без перекрытий',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: c.mutedInk),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Показать маршруты целиком',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onFocus,
+                  icon: Icon(Icons.center_focus_strong, color: c.cyan, size: 20),
+                ),
+                IconButton(
+                  tooltip: 'Вернуться к общей карте',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close, size: 20),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: <Widget>[
+                Text(
+                  'Полная зона: ${formatArea(showcase.fullUnclippedAreaM2)}',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(
+                    fontSize: 12,
+                    color: c.emerald,
+                  ),
+                ),
+                Text(
+                  'На общей карте: ${formatArea(showcase.activeAreaM2)}',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(
+                    fontSize: 12,
+                    color: c.mutedInk,
+                  ),
+                ),
+                Text(
+                  'Заездов: ${showcase.rides.length} · ${formatDistance(showcase.totalDistanceM)}',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(
+                    fontSize: 12,
+                    color: c.ink,
+                  ),
+                ),
+              ],
+            ),
+            if (showcase.rides.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 36,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: <Widget>[
+                    ChoiceChip(
+                      label: const Text('Все маршруты'),
+                      selected: selectedRideId == null,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => onSelectRide(null),
+                    ),
+                    ...showcase.rides.map(
+                      (ride) => Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: ChoiceChip(
+                          label: Text(
+                            '${ride.title} · ${formatDistance(ride.distanceM)}',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(fontSize: 12),
+                          ),
+                          selected: selectedRideId == ride.id,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => onSelectRide(ride.id),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -926,13 +1304,24 @@ class _SubmissionBanner extends StatelessWidget {
     final c = context.velasso;
     final message = switch (result) {
       RideDuplicate() => 'Этот файл уже загружен ранее (дубликат отклонён).',
-      RideClaimed(:final archiveOnly, :final capturedAreaM2, :final stolenAreaM2) =>
+      RideClaimed(
+        :final archiveOnly,
+        :final blockedByNewer,
+        :final sharedWithCount,
+        :final effectiveGainM2,
+        :final capturedAreaM2,
+        :final stolenAreaM2,
+      ) =>
         archiveOnly
             ? 'Архивный заезд сохранён в историю (без захвата территории).'
-            : (capturedAreaM2 > 0
-                ? 'Захвачено ${formatArea(capturedAreaM2)}'
-                    '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!'
-                : 'Заезд сохранён в историю.'),
+            : blockedByNewer
+                ? 'Заезд сохранён в историю, но эта зона уже занята более свежим заездом соперника.'
+                : sharedWithCount > 0
+                    ? 'Совместный заезд: пересечение поделено полосками (ваш вклад +${formatArea(effectiveGainM2 > 0 ? effectiveGainM2 : capturedAreaM2)})!'
+                    : (capturedAreaM2 > 0
+                        ? 'Захвачено ${formatArea(capturedAreaM2)}'
+                            '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!'
+                        : 'Заезд сохранён в историю.'),
     };
     return Card(
       child: Padding(

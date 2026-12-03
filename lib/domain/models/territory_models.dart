@@ -267,11 +267,69 @@ final class RideClaimed extends RideSubmissionResult {
     required super.capturedAreaM2,
     required super.stolenAreaM2,
     required this.totalAreaM2,
+    this.effectiveGainM2 = 0,
+    this.sharedWithCount = 0,
+    this.blockedByNewer = false,
     this.archiveOnly = false,
   });
 
   final double totalAreaM2;
+  final double effectiveGainM2;
+  final int sharedWithCount;
+  final bool blockedByNewer;
   final bool archiveOnly;
+}
+
+@immutable
+class RiderShowcaseRide {
+  const RiderShowcaseRide({
+    required this.id,
+    required this.title,
+    required this.startedAt,
+    required this.durationSec,
+    required this.distanceM,
+    required this.capturedAreaM2,
+    required this.routePoints,
+    required this.polygons,
+  });
+
+  final String id;
+  final String title;
+  final DateTime startedAt;
+  final int durationSec;
+  final double distanceM;
+  final double capturedAreaM2;
+  final List<LatLngPoint> routePoints;
+  final List<List<List<LatLngPoint>>> polygons;
+}
+
+@immutable
+class RiderShowcase {
+  const RiderShowcase({
+    required this.userId,
+    required this.username,
+    required this.displayName,
+    required this.colorHex,
+    required this.activeAreaM2,
+    required this.fullUnclippedAreaM2,
+    required this.totalDistanceM,
+    required this.activePolygons,
+    required this.fullPolygons,
+    required this.rides,
+    this.clubName,
+  });
+
+  final String userId;
+  final String username;
+  final String displayName;
+  final String colorHex;
+  final String? clubName;
+  final double activeAreaM2;
+  final double fullUnclippedAreaM2;
+  final double totalDistanceM;
+  final List<List<List<LatLngPoint>>> activePolygons;
+  final List<List<List<LatLngPoint>>> fullPolygons;
+  final List<RiderShowcaseRide> rides;
 }
 
 final class RideDuplicate extends RideSubmissionResult {

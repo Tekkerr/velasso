@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:velasso/core/config/app_config.dart';
 import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
+import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/domain/use_cases/loop_detector.dart';
 
 class MapViewModel extends ChangeNotifier {
   MapViewModel({
@@ -52,6 +54,15 @@ class MapViewModel extends ChangeNotifier {
 
   TerritoryFeature? _selectedTerritory;
   TerritoryFeature? get selectedTerritory => _selectedTerritory;
+
+  RiderShowcase? _inspectedRider;
+  RiderShowcase? get inspectedRider => _inspectedRider;
+
+  String? _selectedShowcaseRideId;
+  String? get selectedShowcaseRideId => _selectedShowcaseRideId;
+
+  bool _isLoadingShowcase = false;
+  bool get isLoadingShowcase => _isLoadingShowcase;
 
   ParsedRideWithLoop? _pendingImport;
   ParsedRideWithLoop? get pendingImport => _pendingImport;
@@ -122,6 +133,42 @@ class MapViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> inspectRider(String userId) async {
+    _selectedTerritory = null;
+    _pendingImport = null;
+    _lastSubmission = null;
+    _errorMessage = null;
+    _selectedShowcaseRideId = null;
+    _isLoadingShowcase = true;
+    notifyListeners();
+
+    try {
+      final showcase = await _repo.fetchRiderShowcase(userId);
+      if (showcase == null) {
+        _errorMessage = 'Не удалось загрузить профиль участника.';
+      }
+      _inspectedRider = showcase;
+    } catch (e) {
+      _errorMessage = 'Не удалось загрузить маршруты участника: $e';
+    } finally {
+      _isLoadingShowcase = false;
+      notifyListeners();
+    }
+  }
+
+  void selectShowcaseRide(String? rideId) {
+    if (_selectedShowcaseRideId == rideId) return;
+    _selectedShowcaseRideId = rideId;
+    notifyListeners();
+  }
+
+  void clearInspectedRider() {
+    _inspectedRider = null;
+    _selectedShowcaseRideId = null;
+    _isLoadingShowcase = false;
+    notifyListeners();
+  }
+
   Future<void> pickAndParseRideFile() async {
     _errorMessage = null;
     _lastSubmission = null;
@@ -148,6 +195,8 @@ class MapViewModel extends ChangeNotifier {
   }
 
   void setPendingRide(ParsedRideWithLoop prepared) {
+    _inspectedRider = null;
+    _selectedShowcaseRideId = null;
     _pendingImport = prepared;
     _lastSubmission = null;
     _errorMessage = null;
@@ -211,7 +260,15 @@ class MapViewModel extends ChangeNotifier {
         AppConfig.territoryFreshnessDays;
   }
 
+  bool isRideWithoutTimestamps(ParsedRide ride) => !ride.hasTrackTimestamps;
+
+  bool canRideClaimTerritory(ParsedRide ride) =>
+      ride.hasTrackTimestamps && !isRideArchival(ride.startedAt);
+
   String describePendingImport(ParsedRideWithLoop prepared) {
+    if (!prepared.ride.hasTrackTimestamps) {
+      return 'В файле отсутствуют дата и время записи трека: он сохранится только в историю «Заезды» без захвата территории.';
+    }
     if (isRideArchival(prepared.ride.startedAt)) {
       return 'Архивный заезд (старше ${AppConfig.territoryFreshnessDays} дней): сохранится в «Заезды» с телеметрией, но территорию захватывают только свежие заезды.';
     }
@@ -220,10 +277,17 @@ class MapViewModel extends ChangeNotifier {
 
   String describePendingLoop(LoopCaptureResult loop) {
     return switch (loop) {
-      LoopCaptured(:final areaM2, :final reason) =>
-        reason == LoopClosureReason.selfIntersectionLasso
-            ? 'Петля-лассо замкнута (хвост отсечён): ${(areaM2 / 1000000).toStringAsFixed(2)} км²'
-            : 'Контур замкнут по улицам: ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+      LoopCaptured(:final areaM2, :final reason, :final closingChord) =>
+        switch (reason) {
+          LoopClosureReason.selfIntersectionLasso =>
+            'Петля-лассо замкнута (хвост отсечён): ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+          LoopClosureReason.autoClosedChord =>
+            'Незамкнутый трек автоматически замкнут по прямой'
+                '${closingChord != null ? " (${(haversineDistanceMeters(closingChord.$1, closingChord.$2) / 1000).toStringAsFixed(1)} км)" : ""}'
+                ': ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+          LoopClosureReason.startFinishProximity =>
+            'Контур замкнут по улицам: ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+        },
       LoopNotClosed(:final gapMeters) =>
         'Контур не замкнут (разрыв ${gapMeters.round()} м). Заезд сохранится без захвата территории.',
       LoopExceedsLimit(:final areaM2) =>

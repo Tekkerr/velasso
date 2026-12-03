@@ -80,7 +80,13 @@ GoRouter createVelassoRouter({
             routes: <RouteBase>[
               GoRoute(
                 path: '/profile',
-                builder: (context, state) => ProfileScreen(viewModel: profileViewModel),
+                builder: (context, state) => ProfileScreen(
+                  viewModel: profileViewModel,
+                  onInspectRider: (userId) {
+                    mapViewModel.inspectRider(userId);
+                    context.go('/map');
+                  },
+                ),
               ),
             ],
           ),

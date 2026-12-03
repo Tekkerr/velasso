@@ -75,12 +75,18 @@ ParsedRide parseFitBytes(Uint8List bytes, {required String fallbackTitle}) {
   final session = decoded.messages.sessionMesgs.isNotEmpty
       ? decoded.messages.sessionMesgs.first
       : null;
+  final fileId = decoded.messages.fileIdMesgs.isNotEmpty
+      ? decoded.messages.fileIdMesgs.first
+      : null;
+  final headerTime =
+      session?.startTime ?? fileId?.timeCreated ?? session?.timestamp;
 
   return _buildRideSummary(
     title: fallbackTitle,
     source: RideSource.fit,
     fileHash: hash,
     points: points,
+    headerTime: headerTime,
     sessionDistanceM: session?.totalDistance,
     sessionDurationSec: session?.totalTimerTime?.round(),
     sessionAvgHr: session?.avgHeartRate,
@@ -113,18 +119,39 @@ ParsedRide parseGpxBytes(Uint8List bytes, {required String fallbackTitle}) {
       creator.contains('mifit') ||
       creator.contains('mi fitness');
 
+  DateTime? headerTime;
+  for (final meta in doc.findAllElements('metadata')) {
+    for (final child in meta.childElements) {
+      if (child.name.local.toLowerCase() == 'time') {
+        headerTime = DateTime.tryParse(child.innerText.trim());
+        if (headerTime != null) break;
+      }
+    }
+    if (headerTime != null) break;
+  }
+  if (headerTime == null) {
+    for (final child in doc.rootElement.childElements) {
+      if (child.name.local.toLowerCase() == 'time') {
+        headerTime = DateTime.tryParse(child.innerText.trim());
+        if (headerTime != null) break;
+      }
+    }
+  }
+
   String? trackName;
   for (final trk in doc.findAllElements('trk')) {
     for (final child in trk.childElements) {
-      if (child.name.local == 'name') {
+      final tag = child.name.local.toLowerCase();
+      if (tag == 'name' && trackName == null) {
         final candidate = child.innerText.trim();
         if (candidate.isNotEmpty) {
           trackName = candidate;
-          break;
         }
+      } else if (tag == 'time' && headerTime == null) {
+        headerTime = DateTime.tryParse(child.innerText.trim());
       }
     }
-    if (trackName != null) break;
+    if (trackName != null && headerTime != null) break;
   }
 
   final points = <TrackPoint>[];
@@ -195,6 +222,7 @@ ParsedRide parseGpxBytes(Uint8List bytes, {required String fallbackTitle}) {
     source: RideSource.gpx,
     fileHash: hash,
     points: points,
+    headerTime: headerTime,
   );
 }
 
@@ -228,6 +256,7 @@ ParsedRide _buildRideSummary({
   required RideSource source,
   required String fileHash,
   required List<TrackPoint> points,
+  DateTime? headerTime,
   double? sessionDistanceM,
   int? sessionDurationSec,
   int? sessionAvgHr,
@@ -249,7 +278,17 @@ ParsedRide _buildRideSummary({
   var cadenceSum = 0;
   var cadenceCount = 0;
 
-  final startedAt = points.first.timestamp ?? DateTime.now().toUtc();
+  DateTime? firstPointTime;
+  DateTime? lastPointTime;
+  for (final pt in points) {
+    if (pt.timestamp != null) {
+      firstPointTime ??= pt.timestamp;
+      lastPointTime = pt.timestamp;
+    }
+  }
+
+  final hasTrackTimestamps = firstPointTime != null || headerTime != null;
+  final startedAt = (firstPointTime ?? headerTime ?? DateTime.now().toUtc()).toUtc();
   final rawSamples = <TelemetrySample>[];
 
   for (var i = 0; i < points.length; i++) {
@@ -319,10 +358,10 @@ ParsedRide _buildRideSummary({
     );
   }
 
-  final endedAt = points.last.timestamp;
-  final computedDurationSec = endedAt != null
-      ? math.max(1, endedAt.difference(startedAt).inSeconds)
-      : points.length;
+  final computedDurationSec =
+      (firstPointTime != null && lastPointTime != null && lastPointTime.isAfter(firstPointTime))
+          ? math.max(1, lastPointTime.difference(firstPointTime).inSeconds)
+          : 0;
 
   final distanceM =
       (sessionDistanceM != null && sessionDistanceM > 0) ? sessionDistanceM : totalDistM;
@@ -331,7 +370,8 @@ ParsedRide _buildRideSummary({
           ? sessionDurationSec
           : computedDurationSec;
 
-  final avgSpeedKmh = durationSec > 0 ? (distanceM / durationSec) * 3.6 : 0.0;
+  final double? avgSpeedKmh =
+      durationSec > 0 ? double.parse(((distanceM / durationSec) * 3.6).toStringAsFixed(1)) : null;
   final rawAvgCadence = sessionAvgCadence ??
       (cadenceCount > 0 ? (cadenceSum / cadenceCount).round() : null);
   final validAvgCadence =
@@ -346,7 +386,8 @@ ParsedRide _buildRideSummary({
     startedAt: startedAt,
     durationSec: durationSec,
     distanceM: distanceM,
-    avgSpeedKmh: double.parse(avgSpeedKmh.toStringAsFixed(1)),
+    hasTrackTimestamps: hasTrackTimestamps,
+    avgSpeedKmh: avgSpeedKmh,
     maxSpeedKmh:
         maxSpeedKmh > 0 ? double.parse(maxSpeedKmh.toStringAsFixed(1)) : null,
     elevationGainM:

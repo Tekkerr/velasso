@@ -6,9 +6,14 @@ import 'package:velasso/ui/core/velasso_theme.dart';
 import 'package:velasso/ui/features/profile/profile_view_model.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key, required this.viewModel});
+  const ProfileScreen({
+    super.key,
+    required this.viewModel,
+    this.onInspectRider,
+  });
 
   final ProfileViewModel viewModel;
+  final ValueChanged<String>? onInspectRider;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -483,46 +488,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ...vm.leaderboard.asMap().entries.map((entry) {
                 final rank = entry.key + 1;
                 final r = entry.value;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: <Widget>[
-                      SizedBox(
-                        width: 26,
-                        child: Text(
-                          '#$rank',
-                          style: VelassoTheme.tabularMetricStyle.copyWith(color: c.mutedInk),
+                return InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: widget.onInspectRider != null
+                      ? () => widget.onInspectRider!(r.id)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                    child: Row(
+                      children: <Widget>[
+                        SizedBox(
+                          width: 26,
+                          child: Text(
+                            '#$rank',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(color: c.mutedInk),
+                          ),
                         ),
-                      ),
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: _parseColor(r.colorHex),
-                          shape: BoxShape.circle,
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: _parseColor(r.colorHex),
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              r.displayName,
-                              style: TextStyle(fontWeight: FontWeight.w600, color: c.ink),
-                            ),
-                            Text(
-                              '@${r.username}',
-                              style: TextStyle(fontSize: 11, color: c.mutedInk),
-                            ),
-                          ],
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                r.displayName,
+                                style: TextStyle(fontWeight: FontWeight.w600, color: c.ink),
+                              ),
+                              Text(
+                                '@${r.username}',
+                                style: TextStyle(fontSize: 11, color: c.mutedInk),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Text(
-                        formatArea(r.totalAreaM2),
-                        style: VelassoTheme.tabularMetricStyle.copyWith(color: c.emerald),
-                      ),
-                    ],
+                        Text(
+                          formatArea(r.totalAreaM2),
+                          style: VelassoTheme.tabularMetricStyle.copyWith(color: c.emerald),
+                        ),
+                        if (widget.onInspectRider != null) ...<Widget>[
+                          const SizedBox(width: 4),
+                          Icon(Icons.chevron_right, size: 18, color: c.mutedInk),
+                        ],
+                      ],
+                    ),
                   ),
                 );
               }),

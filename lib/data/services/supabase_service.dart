@@ -339,7 +339,9 @@ class SupabaseService {
     String? storagePath,
   }) async {
     final Map<String, dynamic>? polygonGeoJson =
-        loopResult is LoopCaptured ? loopResult.toMultiPolygonGeoJson() : null;
+        (ride.hasTrackTimestamps && loopResult is LoopCaptured)
+            ? loopResult.toMultiPolygonGeoJson()
+            : null;
 
     final raw = await _client.rpc<dynamic>(
       'submit_ride_and_claim_territory',
@@ -384,7 +386,78 @@ class SupabaseService {
       capturedAreaM2: capturedAreaM2,
       stolenAreaM2: stolenAreaM2,
       totalAreaM2: (map['total_area_m2'] as num?)?.toDouble() ?? 0,
-      archiveOnly: map['archive_only'] == true,
+      effectiveGainM2: (map['effective_gain_m2'] as num?)?.toDouble() ?? 0,
+      sharedWithCount: (map['shared_with_count'] as num?)?.toInt() ?? 0,
+      blockedByNewer: map['blocked_by_newer'] == true,
+      archiveOnly: map['archive_only'] == true || !ride.hasTrackTimestamps,
+    );
+  }
+
+  Future<RiderShowcase?> fetchRiderShowcase(String userId) async {
+    if (!_initialized) return null;
+
+    final raw = await _client.rpc<dynamic>(
+      'get_rider_map_showcase',
+      params: <String, dynamic>{'p_user_id': userId},
+    );
+    if (raw is! Map) return null;
+    final map = Map<String, dynamic>.from(raw);
+
+    final activeGeom = map['active_territory_geojson'] is Map
+        ? Map<String, dynamic>.from(map['active_territory_geojson'] as Map)
+        : null;
+    final fullGeom = map['full_territory_geojson'] is Map
+        ? Map<String, dynamic>.from(map['full_territory_geojson'] as Map)
+        : null;
+
+    final rawRides = map['rides'];
+    final rides = <RiderShowcaseRide>[];
+    if (rawRides is List) {
+      for (final item in rawRides) {
+        if (item is! Map) continue;
+        final rm = Map<String, dynamic>.from(item);
+        final routeGeom = rm['route_geojson'] is Map
+            ? Map<String, dynamic>.from(rm['route_geojson'] as Map)
+            : null;
+        final polyGeom = rm['polygon_geojson'] is Map
+            ? Map<String, dynamic>.from(rm['polygon_geojson'] as Map)
+            : null;
+
+        rides.add(
+          RiderShowcaseRide(
+            id: rm['id'] as String? ?? '',
+            title: rm['title'] as String? ?? 'Заезд',
+            startedAt:
+                DateTime.tryParse(rm['started_at'] as String? ?? '') ?? DateTime.now(),
+            durationSec: (rm['duration_sec'] as num?)?.toInt() ?? 0,
+            distanceM: (rm['distance_m'] as num?)?.toDouble() ?? 0,
+            capturedAreaM2: (rm['captured_area_m2'] as num?)?.toDouble() ?? 0,
+            routePoints:
+                routeGeom != null ? parseGeoJsonLineString(routeGeom) : const <LatLngPoint>[],
+            polygons: polyGeom != null
+                ? parseGeoJsonPolygonsWithHoles(polyGeom)
+                : const <List<List<LatLngPoint>>>[],
+          ),
+        );
+      }
+    }
+
+    return RiderShowcase(
+      userId: map['user_id'] as String? ?? userId,
+      username: map['username'] as String? ?? 'rider',
+      displayName: map['display_name'] as String? ?? 'Райдер',
+      colorHex: map['color_hex'] as String? ?? '#10B981',
+      clubName: map['club_name'] as String?,
+      activeAreaM2: (map['active_area_m2'] as num?)?.toDouble() ?? 0,
+      fullUnclippedAreaM2: (map['full_unclipped_area_m2'] as num?)?.toDouble() ?? 0,
+      totalDistanceM: (map['total_distance_m'] as num?)?.toDouble() ?? 0,
+      activePolygons: activeGeom != null
+          ? parseGeoJsonPolygonsWithHoles(activeGeom)
+          : const <List<List<LatLngPoint>>>[],
+      fullPolygons: fullGeom != null
+          ? parseGeoJsonPolygonsWithHoles(fullGeom)
+          : const <List<List<LatLngPoint>>>[],
+      rides: rides,
     );
   }
 
@@ -557,6 +630,13 @@ List<List<LatLngPoint>> _parsePolygonRings(List<dynamic> rawPolygon) {
     }
   }
   return rings;
+}
+
+List<LatLngPoint> parseGeoJsonLineString(Map<String, dynamic> geom) {
+  final type = geom['type'] as String?;
+  final coords = geom['coordinates'];
+  if (type != 'LineString' || coords is! List) return const <LatLngPoint>[];
+  return _parseLinearRing(coords);
 }
 
 List<LatLngPoint> _parseLinearRing(dynamic rawRing) {

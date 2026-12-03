@@ -142,31 +142,72 @@ LoopCaptureResult detectStreetLoop(
   final gap = haversineDistanceMeters(simplified.first, simplified.last);
   final closedByProximity = gap <= maxClosureGapMeters;
 
-  final faces = _extractSimplePlanarFaces(
+  if (closedByProximity) {
+    final faces = _extractSimplePlanarFaces(
+      simplified,
+      closeStartFinish: true,
+    );
+    if (faces.isEmpty) {
+      return LoopNotClosed(gapMeters: gap);
+    }
+    final totalAreaM2 = _sumRingAreas(faces);
+    if (totalAreaM2 > maxLoopAreaM2) {
+      return LoopExceedsLimit(areaM2: totalAreaM2, maxAreaM2: maxLoopAreaM2);
+    }
+    return LoopCaptured(
+      polygons: faces,
+      areaM2: totalAreaM2,
+      reason: LoopClosureReason.startFinishProximity,
+    );
+  }
+
+  final lassoFaces = _extractSimplePlanarFaces(
     simplified,
-    closeStartFinish: closedByProximity,
+    closeStartFinish: false,
   );
+  final lassoAreaM2 = _sumRingAreas(lassoFaces);
 
-  if (faces.isEmpty) {
-    return LoopNotClosed(gapMeters: gap);
+  final chordFaces = _extractSimplePlanarFaces(
+    simplified,
+    closeStartFinish: true,
+  );
+  final chordAreaM2 = _sumRingAreas(chordFaces);
+
+  final useChord = chordFaces.isNotEmpty &&
+      (lassoFaces.isEmpty || chordAreaM2 > lassoAreaM2 * 3.0);
+
+  if (useChord) {
+    if (chordAreaM2 > maxLoopAreaM2) {
+      return LoopExceedsLimit(areaM2: chordAreaM2, maxAreaM2: maxLoopAreaM2);
+    }
+    return LoopCaptured(
+      polygons: chordFaces,
+      areaM2: chordAreaM2,
+      reason: LoopClosureReason.autoClosedChord,
+      closingChord: (simplified.last, simplified.first),
+    );
   }
 
-  var totalAreaM2 = 0.0;
+  if (lassoFaces.isNotEmpty) {
+    if (lassoAreaM2 > maxLoopAreaM2) {
+      return LoopExceedsLimit(areaM2: lassoAreaM2, maxAreaM2: maxLoopAreaM2);
+    }
+    return LoopCaptured(
+      polygons: lassoFaces,
+      areaM2: lassoAreaM2,
+      reason: LoopClosureReason.selfIntersectionLasso,
+    );
+  }
+
+  return LoopNotClosed(gapMeters: gap);
+}
+
+double _sumRingAreas(List<List<LatLngPoint>> faces) {
+  var total = 0.0;
   for (final ring in faces) {
-    totalAreaM2 += sphericalPolygonAreaM2(ring);
+    total += sphericalPolygonAreaM2(ring);
   }
-
-  if (totalAreaM2 > maxLoopAreaM2) {
-    return LoopExceedsLimit(areaM2: totalAreaM2, maxAreaM2: maxLoopAreaM2);
-  }
-
-  return LoopCaptured(
-    polygons: faces,
-    areaM2: totalAreaM2,
-    reason: closedByProximity
-        ? LoopClosureReason.startFinishProximity
-        : LoopClosureReason.selfIntersectionLasso,
-  );
+  return total;
 }
 
 /// Checks whether a polygon ring has any non-adjacent segment intersections or

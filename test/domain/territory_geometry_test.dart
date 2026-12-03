@@ -95,4 +95,22 @@ void main() {
       expect(stale.opacity, closeTo(0.16, 1e-6));
     });
   });
+
+  group('parseGeoJsonLineString', () {
+    test('parses valid GeoJSON LineString coordinates into LatLngPoint list', () {
+      final geom = <String, dynamic>{
+        'type': 'LineString',
+        'coordinates': <List<double>>[
+          <double>[55.9926, 54.7107],
+          <double>[56.0126, 54.7207],
+        ],
+      };
+
+      final parsed = parseGeoJsonLineString(geom);
+      expect(parsed, hasLength(2));
+      expect(parsed.first.lat, closeTo(54.7107, 1e-6));
+      expect(parsed.first.lng, closeTo(55.9926, 1e-6));
+      expect(parsed.last.lat, closeTo(54.7207, 1e-6));
+    });
+  });
 }

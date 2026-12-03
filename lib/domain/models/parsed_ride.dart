@@ -61,6 +61,7 @@ class ParsedRide {
     required this.distanceM,
     required this.points,
     required this.telemetrySamples,
+    this.hasTrackTimestamps = true,
     this.avgSpeedKmh,
     this.maxSpeedKmh,
     this.elevationGainM,
@@ -76,6 +77,7 @@ class ParsedRide {
   final DateTime startedAt;
   final int durationSec;
   final double distanceM;
+  final bool hasTrackTimestamps;
   final double? avgSpeedKmh;
   final double? maxSpeedKmh;
   final double? elevationGainM;

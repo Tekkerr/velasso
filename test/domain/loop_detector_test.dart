@@ -169,5 +169,49 @@ void main() {
       final result = detectStreetLoop(route);
       expect(result, isA<LoopNotClosed>());
     });
+
+    test('auto-closes open C-shaped route with straight chord when gap > 250m', () {
+      // Open C-shaped route (~5km gap between start and finish)
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8300, 60.5800),
+        LatLngPoint(56.8600, 60.5800), // ~3.3km north
+        LatLngPoint(56.8600, 60.6400), // ~3.6km east
+        LatLngPoint(56.8300, 60.6500), // ~3.3km south, stops ~4.2km east of start
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.autoClosedChord);
+      expect(captured.closingChord, isNotNull);
+      expect(captured.closingChord!.$1, equals(route.last));
+      expect(captured.closingChord!.$2, equals(route.first));
+      expect(captured.polygons, hasLength(1));
+      expect(hasSelfIntersections(captured.polygons.first), isFalse);
+      expect(captured.areaM2, greaterThan(10000000)); // > 10 km2
+    });
+
+    test('prefers straight chord over tiny incidental crossing on large open route', () {
+      // Large open route (~8km gap) with a tiny ~0.02 km2 self-crossing on one leg
+      const route = <LatLngPoint>[
+        LatLngPoint(54.7000, 55.9000),
+        LatLngPoint(54.7600, 55.9000), // ~6.6km north
+        LatLngPoint(54.7600, 55.9400),
+        LatLngPoint(54.7610, 55.9405), // tiny micro-loop ~0.01 km2
+        LatLngPoint(54.7610, 55.9420),
+        LatLngPoint(54.7595, 55.9420),
+        LatLngPoint(54.7595, 55.9402),
+        LatLngPoint(54.7605, 55.9402),
+        LatLngPoint(54.7600, 56.0100), // east ~7km
+        LatLngPoint(54.7000, 56.0200), // south ~6.6km, open ~7.7km from start
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.autoClosedChord);
+      expect(captured.closingChord, isNotNull);
+      expect(captured.areaM2, greaterThan(20000000)); // > 20 km2, not 0.02 km2
+    });
   });
 }

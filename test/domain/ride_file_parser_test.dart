@@ -151,5 +151,75 @@ void main() {
       );
       expect(ride.avgCadence, isNull);
     });
+
+    test('extracts header metadata time when trkpt timestamps are missing', () {
+      const metadataOnlyGpx = '''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Planner" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata>
+    <time>2026-12-01T08:30:00Z</time>
+  </metadata>
+  <trk>
+    <name>Утренний заезд</name>
+    <trkseg>
+      <trkpt lat="54.7107" lon="55.9926"><ele>120.0</ele></trkpt>
+      <trkpt lat="54.7207" lon="55.9926"><ele>125.0</ele></trkpt>
+      <trkpt lat="54.7207" lon="56.0126"><ele>130.0</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>''';
+
+      final ride = parseGpxBytes(
+        Uint8List.fromList(utf8.encode(metadataOnlyGpx)),
+        fallbackTitle: 'Fallback',
+      );
+      expect(ride.hasTrackTimestamps, isTrue);
+      expect(ride.startedAt, DateTime.utc(2026, 12, 1, 8, 30, 0));
+      expect(ride.durationSec, 0);
+      expect(ride.avgSpeedKmh, isNull);
+    });
+
+    test('uses first available trkpt timestamp if first point lacks time', () {
+      const partialTimeGpx = '''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Planner" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Частичные метки</name>
+    <trkseg>
+      <trkpt lat="54.7107" lon="55.9926"></trkpt>
+      <trkpt lat="54.7150" lon="55.9926"><time>2026-12-02T09:00:00Z</time></trkpt>
+      <trkpt lat="54.7200" lon="55.9926"><time>2026-12-02T09:02:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>''';
+
+      final ride = parseGpxBytes(
+        Uint8List.fromList(utf8.encode(partialTimeGpx)),
+        fallbackTitle: 'Fallback',
+      );
+      expect(ride.hasTrackTimestamps, isTrue);
+      expect(ride.startedAt, DateTime.utc(2026, 12, 2, 9, 0, 0));
+      expect(ride.durationSec, 120);
+      expect(ride.avgSpeedKmh, isNotNull);
+    });
+
+    test('marks GPX without any timestamps as hasTrackTimestamps=false without fake speed', () {
+      const noTimeGpx = '''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="RouteBuilder" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Плановый маршрут</name>
+    <trkseg>
+      <trkpt lat="54.7107" lon="55.9926"><ele>120.0</ele></trkpt>
+      <trkpt lat="54.7307" lon="55.9926"><ele>140.0</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>''';
+
+      final ride = parseGpxBytes(
+        Uint8List.fromList(utf8.encode(noTimeGpx)),
+        fallbackTitle: 'Fallback',
+      );
+      expect(ride.hasTrackTimestamps, isFalse);
+      expect(ride.durationSec, 0);
+      expect(ride.avgSpeedKmh, isNull);
+    });
   });
 }
