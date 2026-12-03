@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
@@ -179,6 +180,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     final territories = widget.viewModel.territories;
+    final selectedTerritory = widget.viewModel.selectedTerritory;
     final byId = <String, TerritoryFeature>{};
     final territoryFeatures = <Feature<Polygon>>[];
 
@@ -188,6 +190,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         baseColorHex: t.colorHex,
         ageDays: t.ageDays,
       );
+      final isSelected = selectedTerritory != null && selectedTerritory.id == t.id;
+      final effectiveOpacity = selectedTerritory == null
+          ? style.opacity
+          : (isSelected ? 0.52 : style.opacity * 0.50);
       for (final polyRings in t.polygons) {
         if (polyRings.isEmpty) continue;
         territoryFeatures.add(
@@ -204,7 +210,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             properties: <String, Object?>{
               'territoryId': t.id,
               'color': style.colorHex,
-              'opacity': style.opacity,
+              'opacity': effectiveOpacity,
             },
           ),
         );
@@ -231,6 +237,46 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           },
         ),
       );
+    }
+
+    if (selectedTerritory != null && selectedTerritory.polygons.isNotEmpty) {
+      final outlineFeatures = <Feature<LineString>>[];
+      for (final polyRings in selectedTerritory.polygons) {
+        for (final ring in polyRings) {
+          if (ring.length < 2) continue;
+          final coords = ring
+              .map((p) => Geographic(lon: p.lng, lat: p.lat))
+              .toList(growable: true);
+          if (coords.first != coords.last) {
+            coords.add(coords.first);
+          }
+          outlineFeatures.add(
+            Feature<LineString>(geometry: LineString.from(coords)),
+          );
+        }
+      }
+      if (outlineFeatures.isNotEmpty) {
+        final highlightColor = _parseHexColor(
+          selectedTerritory.colorHex,
+          fallback: c.cyan,
+        );
+        layers.add(
+          PolylineLayer(
+            id: 'selected-territory-halo',
+            polylines: outlineFeatures,
+            color: Literal(Colors.white.withValues(alpha: 0.92)),
+            width: const Literal(6),
+          ),
+        );
+        layers.add(
+          PolylineLayer(
+            id: 'selected-territory-outline',
+            polylines: outlineFeatures,
+            color: Literal(highlightColor),
+            width: const Literal(3),
+          ),
+        );
+      }
     }
 
     final pending = widget.viewModel.pendingImport;
@@ -298,21 +344,31 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _focusPendingRide() {
     final pending = widget.viewModel.pendingImport;
-    final ctrl = _mapController;
-    if (pending == null || ctrl == null || pending.ride.points.isEmpty) return;
+    if (pending == null || pending.ride.points.isEmpty) return;
 
     final pts = pending.ride.points
         .map((p) => Geographic(lon: p.lng, lat: p.lat))
         .toList(growable: false);
-    ctrl.animateCamera(
-      CameraUpdate.points(pts, padding: const EdgeInsets.all(64), maxZoom: 15.5),
-    );
+    _focusOnPoints(pts, maxZoom: 15.2);
+  }
+
+  void _focusSelectedTerritory() {
+    final selected = widget.viewModel.selectedTerritory;
+    if (selected == null) return;
+    final pts = <Geographic>[];
+    for (final poly in selected.polygons) {
+      for (final ring in poly) {
+        for (final p in ring) {
+          pts.add(Geographic(lon: p.lng, lat: p.lat));
+        }
+      }
+    }
+    _focusOnPoints(pts, maxZoom: 14.5);
   }
 
   void _focusInspectedRider() {
     final showcase = widget.viewModel.inspectedRider;
-    final ctrl = _mapController;
-    if (showcase == null || ctrl == null) return;
+    if (showcase == null) return;
 
     final selectedId = widget.viewModel.selectedShowcaseRideId;
     final pts = <Geographic>[];
@@ -322,6 +378,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (ride != null) {
         for (final p in ride.routePoints) {
           pts.add(Geographic(lon: p.lng, lat: p.lat));
+        }
+        for (final poly in ride.polygons) {
+          for (final ring in poly) {
+            for (final p in ring) {
+              pts.add(Geographic(lon: p.lng, lat: p.lat));
+            }
+          }
         }
       }
     }
@@ -341,10 +404,59 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         }
       }
     }
-    if (pts.isEmpty) return;
+    _focusOnPoints(pts, maxZoom: 14.5);
+  }
 
-    ctrl.animateCamera(
-      CameraUpdate.points(pts, padding: const EdgeInsets.all(64), maxZoom: 14.5),
+  void _focusOnPoints(List<Geographic> pts, {double maxZoom = 14.8}) {
+    final ctrl = _mapController;
+    if (ctrl == null || pts.isEmpty || !mounted) return;
+
+    var minLat = pts.first.lat;
+    var maxLat = minLat;
+    var minLng = pts.first.lon;
+    var maxLng = minLng;
+    for (final p in pts.skip(1)) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lon < minLng) minLng = p.lon;
+      if (p.lon > maxLng) maxLng = p.lon;
+    }
+
+    final renderSize = context.size ?? MediaQuery.sizeOf(context);
+    const topPad = 88.0;
+    const bottomPad = 230.0;
+    const sidePad = 44.0;
+
+    final availW = math.max(120.0, renderSize.width - sidePad * 2);
+    final availH = math.max(120.0, renderSize.height - topPad - bottomPad);
+
+    final lngSpan = math.max((maxLng - minLng).abs(), 0.0025);
+    final latSpan = math.max((maxLat - minLat).abs(), 0.0020);
+    final midLat = (minLat + maxLat) / 2.0;
+    final cosLat = math.cos(midLat * math.pi / 180.0).clamp(0.1, 1.0);
+
+    final zoomX = math.log(availW * 360.0 / (512.0 * lngSpan)) / math.ln2;
+    final zoomY = math.log(availH * 360.0 * cosLat / (512.0 * latSpan)) / math.ln2;
+    final zoom = (math.min(zoomX, zoomY) - 0.20).clamp(3.0, maxZoom);
+
+    final degLatPerPx = (360.0 * cosLat) / (512.0 * math.pow(2.0, zoom));
+    final shiftedLat =
+        (midLat - ((bottomPad - topPad) / 2.0) * degLatPerPx).clamp(-85.0, 85.0);
+    final targetCenter = Geographic(lon: (minLng + maxLng) / 2.0, lat: shiftedLat);
+
+    _savedCamera = CameraPosition(
+      center: targetCenter,
+      zoom: zoom,
+      bearing: 0,
+      pitch: 0,
+    );
+    ctrl.moveCamera(
+      CameraUpdate.position(
+        center: targetCenter,
+        zoom: zoom,
+        bearing: 0,
+        pitch: 0,
+      ),
     );
   }
 
@@ -646,6 +758,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               feature: vm.selectedTerritory!,
                               canInspectRoutes: vm.layerMode == MapLayerMode.players &&
                                   vm.selectedTerritory!.id.isNotEmpty,
+                              onFocus: _focusSelectedTerritory,
                               onInspectRoutes: () =>
                                   vm.inspectRider(vm.selectedTerritory!.id),
                               onClose: () => vm.selectTerritory(null),
@@ -1043,12 +1156,14 @@ class _SelectedTerritoryCard extends StatelessWidget {
   const _SelectedTerritoryCard({
     required this.feature,
     required this.canInspectRoutes,
+    required this.onFocus,
     required this.onInspectRoutes,
     required this.onClose,
   });
 
   final TerritoryFeature feature;
   final bool canInspectRoutes;
+  final VoidCallback onFocus;
   final VoidCallback onInspectRoutes;
   final VoidCallback onClose;
 
@@ -1126,6 +1241,12 @@ class _SelectedTerritoryCard extends StatelessWidget {
                   ),
                 ],
               ],
+            ),
+            IconButton(
+              tooltip: 'Показать зону целиком',
+              visualDensity: VisualDensity.compact,
+              onPressed: onFocus,
+              icon: Icon(Icons.center_focus_strong, color: c.cyan, size: 19),
             ),
             IconButton(
               onPressed: onClose,
@@ -1252,32 +1373,35 @@ class _RiderShowcaseSheet extends StatelessWidget {
             ),
             if (showcase.rides.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
-              SizedBox(
-                height: 36,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: <Widget>[
-                    ChoiceChip(
-                      label: const Text('Все маршруты'),
-                      selected: selectedRideId == null,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => onSelectRide(null),
-                    ),
-                    ...showcase.rides.map(
-                      (ride) => Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            '${ride.title} · ${formatDistance(ride.distanceM)}',
-                            style: VelassoTheme.tabularMetricStyle.copyWith(fontSize: 12),
-                          ),
-                          selected: selectedRideId == ride.id,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 112),
+                child: Scrollbar(
+                  thumbVisibility: showcase.rides.length > 4,
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        ChoiceChip(
+                          label: const Text('Все маршруты'),
+                          selected: selectedRideId == null,
                           visualDensity: VisualDensity.compact,
-                          onSelected: (_) => onSelectRide(ride.id),
+                          onSelected: (_) => onSelectRide(null),
                         ),
-                      ),
+                        ...showcase.rides.map(
+                          (ride) => ChoiceChip(
+                            label: Text(
+                              '${ride.title} · ${formatDistance(ride.distanceM)}',
+                              style: VelassoTheme.tabularMetricStyle.copyWith(fontSize: 12),
+                            ),
+                            selected: selectedRideId == ride.id,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => onSelectRide(ride.id),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],

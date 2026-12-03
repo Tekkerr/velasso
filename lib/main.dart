@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -100,6 +102,14 @@ class _VelassoAppState extends State<VelassoApp> {
         return MaterialApp.router(
           title: 'Velasso',
           debugShowCheckedModeBanner: false,
+          scrollBehavior: const MaterialScrollBehavior().copyWith(
+            dragDevices: <PointerDeviceKind>{
+              PointerDeviceKind.touch,
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.stylus,
+              PointerDeviceKind.trackpad,
+            },
+          ),
           theme: VelassoTheme.light(),
           darkTheme: VelassoTheme.dark(),
           themeMode: _themeController.mode,

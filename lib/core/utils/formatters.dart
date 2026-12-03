@@ -1,11 +1,10 @@
 String formatArea(double areaM2) {
-  if (areaM2 >= 100000) {
-    return '${(areaM2 / 1000000.0).toStringAsFixed(2)} км²';
+  if (areaM2 <= 0) return '0 км²';
+  final km2 = areaM2 / 1000000.0;
+  if (km2 >= 0.01) {
+    return '${km2.toStringAsFixed(2)} км²';
   }
-  if (areaM2 >= 10000) {
-    return '${(areaM2 / 10000.0).toStringAsFixed(1)} га';
-  }
-  return '${areaM2.round()} м²';
+  return '${km2.toStringAsFixed(3)} км²';
 }
 
 String formatDistance(double distanceM) {
