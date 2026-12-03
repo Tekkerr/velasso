@@ -58,7 +58,7 @@ double sphericalPolygonAreaM2(List<LatLngPoint> ring) {
 /// Simplifies a polyline while preserving key street corners.
 List<LatLngPoint> simplifyDouglasPeucker(
   List<LatLngPoint> points, {
-  double toleranceMeters = 4.0,
+  double toleranceMeters = 6.0,
 }) {
   if (points.length <= 2) return List<LatLngPoint>.from(points);
 
@@ -99,22 +99,20 @@ double _perpendicularDistanceMeters(
   final metersPerDegLat = _degToRad(1.0) * _earthRadiusM;
   final metersPerDegLng = metersPerDegLat * cosLat;
 
-  final ax = 0.0;
-  final ay = 0.0;
   final bx = (b.lng - a.lng) * metersPerDegLng;
   final by = (b.lat - a.lat) * metersPerDegLat;
   final px = (p.lng - a.lng) * metersPerDegLng;
   final py = (p.lat - a.lat) * metersPerDegLat;
 
-  final dx = bx - ax;
-  final dy = by - ay;
+  final dx = bx;
+  final dy = by;
   final lenSq = dx * dx + dy * dy;
   if (lenSq == 0) {
     return math.sqrt(px * px + py * py);
   }
   final t = ((px * dx + py * dy) / lenSq).clamp(0.0, 1.0);
-  final projX = ax + t * dx;
-  final projY = ay + t * dy;
+  final projX = t * dx;
+  final projY = t * dy;
   final rx = px - projX;
   final ry = py - projY;
   return math.sqrt(rx * rx + ry * ry);
@@ -122,48 +120,62 @@ double _perpendicularDistanceMeters(
 
 /// Detects closed street loops from a cycling GPS polyline.
 ///
-/// 1. First scans for self-intersections (lasso / figure-eight) so approach/return
-///    tails are automatically trimmed and multi-loop rides preserve every loop.
-/// 2. Otherwise checks start-to-finish proximity within [maxClosureGapMeters].
+/// Simplifies noisy raw tracks (>20 points) via Douglas-Peucker before running
+/// O(n^2) segment intersection checks, and prefers the full closed ride loop
+/// when start and finish are within [maxClosureGapMeters].
 LoopCaptureResult detectStreetLoop(
   List<LatLngPoint> rawPoints, {
   double maxClosureGapMeters = defaultMaxClosureGapMeters,
 }) {
-  final points = _deduplicateAdjacent(rawPoints);
-  if (points.length < 3) {
+  final deduped = _deduplicateAdjacent(rawPoints);
+  if (deduped.length < 3) {
     return const LoopNotClosed(gapMeters: double.infinity);
   }
 
-  final lassoPolygons = _extractSelfIntersectionLoops(points);
-  if (lassoPolygons.isNotEmpty) {
-    final totalArea = lassoPolygons.fold<double>(
-      0.0,
-      (acc, ring) => acc + sphericalPolygonAreaM2(ring),
-    );
-    if (totalArea > maxLoopAreaM2) {
-      return LoopExceedsLimit(areaM2: totalArea, maxAreaM2: maxLoopAreaM2);
+  final simplified = deduped.length > 20
+      ? simplifyDouglasPeucker(deduped, toleranceMeters: 6.0)
+      : deduped;
+
+  if (simplified.length < 3) {
+    return const LoopNotClosed(gapMeters: double.infinity);
+  }
+
+  final gap = haversineDistanceMeters(simplified.first, simplified.last);
+  final List<LatLngPoint>? fullRing = gap <= maxClosureGapMeters
+      ? <LatLngPoint>[...simplified, simplified.first]
+      : null;
+  final fullArea = fullRing != null ? sphericalPolygonAreaM2(fullRing) : 0.0;
+
+  final lassoPolygons = _extractSelfIntersectionLoops(simplified);
+  final lassoArea = lassoPolygons.fold<double>(
+    0.0,
+    (acc, ring) => acc + sphericalPolygonAreaM2(ring),
+  );
+
+  // Prefer the full outer loop when start & finish are closed and it represents
+  // at least 90% of any self-intersection candidate (avoids truncating big rides
+  // at minor street crossings).
+  if (fullRing != null &&
+      fullArea >= minLoopAreaM2 &&
+      (lassoPolygons.isEmpty || fullArea >= lassoArea * 0.9)) {
+    if (fullArea > maxLoopAreaM2) {
+      return LoopExceedsLimit(areaM2: fullArea, maxAreaM2: maxLoopAreaM2);
     }
     return LoopCaptured(
-      polygons: lassoPolygons,
-      areaM2: totalArea,
-      reason: LoopClosureReason.selfIntersectionLasso,
+      polygons: <List<LatLngPoint>>[fullRing],
+      areaM2: fullArea,
+      reason: LoopClosureReason.startFinishProximity,
     );
   }
 
-  final gap = haversineDistanceMeters(points.first, points.last);
-  if (gap <= maxClosureGapMeters) {
-    final closedRing = <LatLngPoint>[...points, points.first];
-    final area = sphericalPolygonAreaM2(closedRing);
-    if (area < minLoopAreaM2) {
-      return LoopNotClosed(gapMeters: gap);
-    }
-    if (area > maxLoopAreaM2) {
-      return LoopExceedsLimit(areaM2: area, maxAreaM2: maxLoopAreaM2);
+  if (lassoPolygons.isNotEmpty) {
+    if (lassoArea > maxLoopAreaM2) {
+      return LoopExceedsLimit(areaM2: lassoArea, maxAreaM2: maxLoopAreaM2);
     }
     return LoopCaptured(
-      polygons: <List<LatLngPoint>>[closedRing],
-      areaM2: area,
-      reason: LoopClosureReason.startFinishProximity,
+      polygons: lassoPolygons,
+      areaM2: lassoArea,
+      reason: LoopClosureReason.selfIntersectionLasso,
     );
   }
 

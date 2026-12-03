@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre/maplibre.dart';
 import 'package:velasso/core/config/app_config.dart';
@@ -24,13 +26,47 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   MapController? _mapController;
+  Timer? _cameraDebounce;
+  bool _isAppPaused = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.viewModel.loadTerritories();
+  }
+
+  @override
+  void dispose() {
+    _cameraDebounce?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden;
+    if (paused != _isAppPaused && mounted) {
+      setState(() => _isAppPaused = paused);
+    }
+  }
+
+  void _onCameraMoveEnd() {
+    _cameraDebounce?.cancel();
+    _cameraDebounce = Timer(const Duration(milliseconds: 400), () {
+      final bounds = _mapController?.getVisibleBounds();
+      if (bounds == null) return;
+      widget.viewModel.loadTerritories(
+        minLng: bounds.west,
+        minLat: bounds.south,
+        maxLng: bounds.east,
+        maxLat: bounds.north,
+      );
+    });
   }
 
   Color _parseHexColor(String hex, Color fallback) {
@@ -148,6 +184,7 @@ class _MapScreenState extends State<MapScreen> {
             Positioned.fill(
               child: widget.enableNativeMap
                   ? MapLibreMap(
+                      paused: _isAppPaused,
                       options: MapOptions(
                         style: MapStyle.url(styleUrl),
                         initCamera: const CameraUpdate.position(
@@ -162,6 +199,7 @@ class _MapScreenState extends State<MapScreen> {
                       onMapCreated: (controller) {
                         _mapController = controller;
                       },
+                      onCameraMoveEnd: (_) => _onCameraMoveEnd(),
                       layers: _buildMapLayers(c),
                       children: const <Widget>[
                         MapScalebar(),

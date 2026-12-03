@@ -98,7 +98,7 @@ class MapViewModel extends ChangeNotifier {
         return;
       }
 
-      _pendingImport = _repo.parseRideFile(bytes: bytes, fileName: file.name);
+      _pendingImport = await _repo.parseRideFileAsync(bytes: bytes, fileName: file.name);
       notifyListeners();
     } catch (e) {
       _errorMessage = e.toString();

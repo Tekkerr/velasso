@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:velasso/domain/models/track_point.dart';
+import 'package:velasso/domain/use_cases/loop_detector.dart';
 
 enum RideSource {
   fit('fit'),
@@ -85,10 +86,15 @@ class ParsedRide {
   final List<TrackPoint> points;
   final List<TelemetrySample> telemetrySamples;
 
-  Map<String, dynamic> toRouteGeoJson() => <String, dynamic>{
-        'type': 'LineString',
-        'coordinates': points
-            .map((p) => p.point.toGeoJsonCoordinate())
-            .toList(growable: false),
-      };
+  Map<String, dynamic> toRouteGeoJson() {
+    final raw = points.map((p) => p.point).toList(growable: false);
+    final simplified = raw.length > 20
+        ? simplifyDouglasPeucker(raw, toleranceMeters: 6.0)
+        : raw;
+    return <String, dynamic>{
+      'type': 'LineString',
+      'coordinates':
+          simplified.map((p) => p.toGeoJsonCoordinate()).toList(growable: false),
+    };
+  }
 }

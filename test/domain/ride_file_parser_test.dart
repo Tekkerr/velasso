@@ -94,5 +94,35 @@ void main() {
         throwsA(isA<RideParseException>()),
       );
     });
+
+    test('parses ZeppLife GPX with CDATA name, ns3:speed and decimal ns3:cad', () {
+      const zeppGpx = '''<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:ns3="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" creator="ZeppLife App">
+  <trk>
+    <name><![CDATA[20261124 На велосипеде]]></name>
+    <trkseg>
+      <trkpt lat="54.7107" lon="55.9926">
+        <time>2026-11-24T07:39:41Z</time>
+        <extensions><ns3:TrackPointExtension><ns3:speed>5.5</ns3:speed><ns3:cad>84.0</ns3:cad></ns3:TrackPointExtension></extensions>
+      </trkpt>
+      <trkpt lat="54.7145" lon="55.9926">
+        <time>2026-11-24T07:41:01Z</time>
+        <extensions><ns3:TrackPointExtension><ns3:speed>7.0</ns3:speed><ns3:cad>90.0</ns3:cad></ns3:TrackPointExtension></extensions>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>''';
+
+      final ride = parseGpxBytes(
+        Uint8List.fromList(utf8.encode(zeppGpx)),
+        fallbackTitle: 'Fallback',
+      );
+      expect(ride.title, '20261124 На велосипеде');
+      expect(ride.durationSec, 80);
+      expect(ride.avgCadence, 87);
+      expect(ride.maxSpeedKmh, closeTo(25.2, 0.2));
+      expect(ride.elevationGainM, isNull);
+      expect(ride.avgHr, isNull);
+    });
   });
 }

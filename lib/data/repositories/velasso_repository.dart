@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:velasso/data/services/supabase_service.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
@@ -39,31 +39,20 @@ class VelassoRepository {
     required Uint8List bytes,
     required String fileName,
   }) {
-    final lower = fileName.toLowerCase();
-    final fallbackTitle = fileName.replaceAll(RegExp(r'\.(fit|gpx)$', caseSensitive: false), '');
-    final ParsedRide ride;
-    final String ext;
+    return _parseRideFileOnWorker(_ParseArgs(bytes: bytes, fileName: fileName));
+  }
 
-    if (lower.endsWith('.fit')) {
-      ride = parseFitBytes(bytes, fallbackTitle: fallbackTitle);
-      ext = 'fit';
-    } else if (lower.endsWith('.gpx')) {
-      ride = parseGpxBytes(bytes, fallbackTitle: fallbackTitle);
-      ext = 'gpx';
-    } else {
-      throw const RideParseException('Поддерживаются только файлы .FIT и .GPX.');
+  /// Offloads heavy FIT/GPX decoding and loop detection to a background Isolate
+  /// on mobile/desktop so the UI stays at 60-120 FPS.
+  Future<ParsedRideWithLoop> parseRideFileAsync({
+    required Uint8List bytes,
+    required String fileName,
+  }) {
+    final args = _ParseArgs(bytes: bytes, fileName: fileName);
+    if (kIsWeb) {
+      return Future<ParsedRideWithLoop>.microtask(() => _parseRideFileOnWorker(args));
     }
-
-    final loop = detectStreetLoop(
-      ride.points.map((p) => p.point).toList(growable: false),
-    );
-
-    return ParsedRideWithLoop(
-      ride: ride,
-      loopResult: loop,
-      rawBytes: bytes,
-      fileExtension: ext,
-    );
+    return compute(_parseRideFileOnWorker, args);
   }
 
   ParsedRideWithLoop prepareRecordedRide({
@@ -152,6 +141,41 @@ class VelassoRepository {
 
   Future<bool> joinClubByInviteCode(String inviteCode) =>
       _supabase.joinClubByInviteCode(inviteCode);
+}
+
+class _ParseArgs {
+  const _ParseArgs({required this.bytes, required this.fileName});
+  final Uint8List bytes;
+  final String fileName;
+}
+
+ParsedRideWithLoop _parseRideFileOnWorker(_ParseArgs args) {
+  final lower = args.fileName.toLowerCase();
+  final fallbackTitle =
+      args.fileName.replaceAll(RegExp(r'\.(fit|gpx)$', caseSensitive: false), '');
+  final ParsedRide ride;
+  final String ext;
+
+  if (lower.endsWith('.fit')) {
+    ride = parseFitBytes(args.bytes, fallbackTitle: fallbackTitle);
+    ext = 'fit';
+  } else if (lower.endsWith('.gpx')) {
+    ride = parseGpxBytes(args.bytes, fallbackTitle: fallbackTitle);
+    ext = 'gpx';
+  } else {
+    throw const RideParseException('Поддерживаются только файлы .FIT и .GPX.');
+  }
+
+  final loop = detectStreetLoop(
+    ride.points.map((p) => p.point).toList(growable: false),
+  );
+
+  return ParsedRideWithLoop(
+    ride: ride,
+    loopResult: loop,
+    rawBytes: args.bytes,
+    fileExtension: ext,
+  );
 }
 
 class SampleRideFactory {

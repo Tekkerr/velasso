@@ -83,11 +83,27 @@ class RecordViewModel extends ChangeNotifier {
       });
 
       _posSub?.cancel();
+      final LocationSettings settings =
+          (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              ? AndroidSettings(
+                  accuracy: LocationAccuracy.high,
+                  distanceFilter: 10,
+                  intervalDuration: const Duration(seconds: 3),
+                  forceLocationManager: false,
+                  foregroundNotificationConfig: const ForegroundNotificationConfig(
+                    notificationTitle: 'Velasso: запись велопетли',
+                    notificationText: 'GPS работает в фоне для захвата кварталов',
+                    enableWakeLock: false,
+                    setOngoing: true,
+                  ),
+                )
+              : const LocationSettings(
+                  accuracy: LocationAccuracy.high,
+                  distanceFilter: 10,
+                );
+
       _posSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 5,
-        ),
+        locationSettings: settings,
       ).listen(
         _onPosition,
         onError: (Object err) {
@@ -113,7 +129,7 @@ class RecordViewModel extends ChangeNotifier {
 
     if (_points.isNotEmpty) {
       final seg = haversineDistanceMeters(_points.last.point, next.point);
-      if (seg < 2.0) return;
+      if (seg < 3.0) return;
       _distanceM += seg;
     }
 

@@ -98,5 +98,28 @@ void main() {
       final result = detectStreetLoop(hugeLoop);
       expect(result, isA<LoopExceedsLimit>());
     });
+
+    test('prefers full outer city loop over small inner crossing when closed at start/finish', () {
+      // 2km x 2km (~4 km2) outer loop with a tiny ~60m x 60m crossing detour on one corner
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8300, 60.5900),
+        LatLngPoint(56.8480, 60.5900), // north ~2km
+        LatLngPoint(56.8480, 60.6050),
+        LatLngPoint(56.8485, 60.6055), // tiny micro-loop crossing
+        LatLngPoint(56.8485, 60.6062),
+        LatLngPoint(56.8476, 60.6062),
+        LatLngPoint(56.8476, 60.6052),
+        LatLngPoint(56.8483, 60.6052),
+        LatLngPoint(56.8480, 60.6220), // east ~2km
+        LatLngPoint(56.8300, 60.6220), // south ~2km
+        LatLngPoint(56.8300, 60.5908), // closes ~50m from start
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.startFinishProximity);
+      expect(captured.areaM2, greaterThan(3000000));
+    });
   });
 }
