@@ -181,7 +181,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ] else ...<Widget>[
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: c.cyan,
+                  backgroundColor: const Color(0xFF0284C7),
                   foregroundColor: Colors.white,
                 ),
                 onPressed: (!vm.isCloudConfigured || vm.isLoading)
