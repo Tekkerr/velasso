@@ -13,13 +13,9 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final _emailCtrl = TextEditingController();
-  final _passCtrl = TextEditingController();
-  final _nameCtrl = TextEditingController();
   final _editNameCtrl = TextEditingController();
   final _clubNameCtrl = TextEditingController();
   final _inviteCtrl = TextEditingController();
-  bool _isSignUpMode = false;
 
   @override
   void initState() {
@@ -29,9 +25,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   void dispose() {
-    _emailCtrl.dispose();
-    _passCtrl.dispose();
-    _nameCtrl.dispose();
     _editNameCtrl.dispose();
     _clubNameCtrl.dispose();
     _inviteCtrl.dispose();
@@ -120,13 +113,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
-              _isSignUpMode ? 'Регистрация райдера' : 'Вход в Velasso',
+              'Вход в Velasso',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.ink),
             ),
             const SizedBox(height: 6),
             Text(
               vm.isCloudConfigured
-                  ? 'Единый аккаунт Velasso: вход через Telegram, Яндекс ID, Google или Email синхронизирует заезды, цвет кварталов и клуб между сайтом и Android.'
+                  ? 'Вход через Telegram-бота @velasso_login_bot: один аккаунт синхронизирует заезды, цвет кварталов и клуб между сайтом и Android и защищает рейтинг от мультиаккаунтов.'
                   : 'Для входа запустите приложение с ключами Supabase из .env.local.',
               style: TextStyle(fontSize: 13, color: c.mutedInk),
             ),
@@ -199,118 +192,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       : 'Войти через Telegram',
                 ),
               ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: (!vm.isCloudConfigured || vm.isLoading)
-                    ? null
-                    : vm.signInWithYandex,
-                icon: Container(
-                  width: 20,
-                  height: 20,
-                  alignment: Alignment.center,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFC3F1D),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Text(
-                    'Я',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                label: const Text('Войти через Яндекс ID'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: (!vm.isCloudConfigured || vm.isLoading)
-                    ? null
-                    : vm.signInWithGoogle,
-                icon: Container(
-                  width: 20,
-                  height: 20,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: c.border),
-                  ),
-                  child: Text(
-                    'G',
-                    style: TextStyle(
-                      color: c.ink,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                label: const Text('Войти через Google'),
-              ),
             ],
-            const SizedBox(height: 14),
-            Row(
-              children: <Widget>[
-                Expanded(child: Divider(color: c.border)),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Text(
-                    'или по Email и паролю',
-                    style: TextStyle(fontSize: 12, color: c.mutedInk),
-                  ),
-                ),
-                Expanded(child: Divider(color: c.border)),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (_isSignUpMode) ...<Widget>[
-              TextField(
-                controller: _nameCtrl,
-                decoration: const InputDecoration(labelText: 'Имя райдера'),
-              ),
-              const SizedBox(height: 10),
-            ],
-            TextField(
-              controller: _emailCtrl,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'Email'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _passCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Пароль'),
-            ),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: (!vm.isCloudConfigured || vm.isLoading)
-                  ? null
-                  : () {
-                      if (_isSignUpMode) {
-                        vm.signUp(
-                          email: _emailCtrl.text,
-                          password: _passCtrl.text,
-                          displayName: _nameCtrl.text,
-                        );
-                      } else {
-                        vm.signIn(
-                          email: _emailCtrl.text,
-                          password: _passCtrl.text,
-                        );
-                      }
-                    },
-              child: Text(_isSignUpMode ? 'Создать аккаунт' : 'Войти'),
-            ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: () => setState(() => _isSignUpMode = !_isSignUpMode),
-              child: Text(
-                _isSignUpMode
-                    ? 'Уже есть аккаунт? Войти'
-                    : 'Нет аккаунта? Зарегистрироваться',
-              ),
-            ),
           ],
         ),
       ),

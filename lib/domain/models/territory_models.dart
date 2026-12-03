@@ -98,7 +98,8 @@ class TerritoryFeature {
   final String title;
   final String colorHex;
   final double areaM2;
-  final List<List<LatLngPoint>> polygons;
+  /// Polygons rendered for this territory: each polygon is `[outerRing, ...holes]`.
+  final List<List<List<LatLngPoint>>> polygons;
   final String? subtitle;
 }
 

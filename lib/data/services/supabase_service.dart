@@ -134,7 +134,6 @@ class SupabaseService {
 
     var tgOk = false;
     String? tgBot;
-    var yaOk = false;
 
     try {
       final tgResp = await http
@@ -150,23 +149,10 @@ class SupabaseService {
       }
     } catch (_) {}
 
-    try {
-      final yaResp = await http
-          .get(
-            Uri.parse('${AppConfig.supabaseUrl}/functions/v1/yandex-auth?action=status'),
-            headers: <String, String>{'apikey': AppConfig.supabasePublishableKey},
-          )
-          .timeout(const Duration(seconds: 6));
-      if (yaResp.statusCode == 200) {
-        final data = jsonDecode(yaResp.body) as Map<String, dynamic>;
-        yaOk = data['configured'] == true;
-      }
-    } catch (_) {}
-
     return SocialAuthStatus(
       telegramConfigured: tgOk,
       telegramBotUsername: tgBot,
-      yandexConfigured: yaOk,
+      yandexConfigured: false,
     );
   }
 
@@ -492,38 +478,55 @@ class SupabaseService {
     return true;
   }
 
-  List<List<LatLngPoint>> _parseGeometryToPolygons(Map<String, dynamic> geom) {
-    final type = geom['type'] as String?;
-    final coords = geom['coordinates'];
-    if (coords is! List) return const <List<LatLngPoint>>[];
+  List<List<List<LatLngPoint>>> _parseGeometryToPolygons(Map<String, dynamic> geom) =>
+      parseGeoJsonPolygonsWithHoles(geom);
+}
 
-    final polygons = <List<LatLngPoint>>[];
-    if (type == 'Polygon' && coords.isNotEmpty) {
-      final ring = _parseRing(coords.first);
-      if (ring.length >= 3) polygons.add(ring);
-    } else if (type == 'MultiPolygon') {
-      for (final poly in coords) {
-        if (poly is List && poly.isNotEmpty) {
-          final ring = _parseRing(poly.first);
-          if (ring.length >= 3) polygons.add(ring);
-        }
+/// Parses GeoJSON `Polygon` and `MultiPolygon` geometries while preserving all
+/// interior hole rings (so carved rival territories render as clean cutouts).
+List<List<List<LatLngPoint>>> parseGeoJsonPolygonsWithHoles(Map<String, dynamic> geom) {
+  final type = geom['type'] as String?;
+  final coords = geom['coordinates'];
+  if (coords is! List) return const <List<List<LatLngPoint>>>[];
+
+  final polygons = <List<List<LatLngPoint>>>[];
+  if (type == 'Polygon') {
+    final rings = _parsePolygonRings(coords);
+    if (rings.isNotEmpty) polygons.add(rings);
+  } else if (type == 'MultiPolygon') {
+    for (final poly in coords) {
+      if (poly is List) {
+        final rings = _parsePolygonRings(poly);
+        if (rings.isNotEmpty) polygons.add(rings);
       }
     }
-    return polygons;
   }
+  return polygons;
+}
 
-  List<LatLngPoint> _parseRing(dynamic rawRing) {
-    if (rawRing is! List) return const <LatLngPoint>[];
-    final points = <LatLngPoint>[];
-    for (final coord in rawRing) {
-      if (coord is List && coord.length >= 2) {
-        final lng = (coord[0] as num).toDouble();
-        final lat = (coord[1] as num).toDouble();
-        if (lat.abs() <= 90 && lng.abs() <= 180) {
-          points.add(LatLngPoint(lat, lng));
-        }
+List<List<LatLngPoint>> _parsePolygonRings(List<dynamic> rawPolygon) {
+  if (rawPolygon.isEmpty) return const <List<LatLngPoint>>[];
+  final rings = <List<LatLngPoint>>[];
+  for (final rawRing in rawPolygon) {
+    final ring = _parseLinearRing(rawRing);
+    if (ring.length >= 3) {
+      rings.add(ring);
+    }
+  }
+  return rings;
+}
+
+List<LatLngPoint> _parseLinearRing(dynamic rawRing) {
+  if (rawRing is! List) return const <LatLngPoint>[];
+  final points = <LatLngPoint>[];
+  for (final coord in rawRing) {
+    if (coord is List && coord.length >= 2) {
+      final lng = (coord[0] as num).toDouble();
+      final lat = (coord[1] as num).toDouble();
+      if (lat.abs() <= 90 && lng.abs() <= 180) {
+        points.add(LatLngPoint(lat, lng));
       }
     }
-    return points;
   }
+  return points;
 }

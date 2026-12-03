@@ -69,40 +69,53 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
   }
 
-  Color _parseHexColor(String hex, Color fallback) {
-    final clean = hex.replaceFirst('#', '');
-    if (clean.length != 6) return fallback;
-    final val = int.tryParse(clean, radix: 16);
-    if (val == null) return fallback;
-    return Color(0xFF000000 | val);
-  }
-
   List<Layer> _buildMapLayers(VelassoColors c) {
     final layers = <Layer>[];
     final territories = widget.viewModel.territories;
+    final byId = <String, TerritoryFeature>{};
+    final territoryFeatures = <Feature<Polygon>>[];
 
-    for (var i = 0; i < territories.length; i++) {
-      final t = territories[i];
-      final baseColor = _parseHexColor(t.colorHex, c.emerald);
-      final features = t.polygons
-          .map(
-            (ring) => Feature<Polygon>(
-              geometry: Polygon.from(<List<Geographic>>[
-                ring
-                    .map((p) => Geographic(lon: p.lng, lat: p.lat))
-                    .toList(growable: false),
-              ]),
+    for (final t in territories) {
+      byId[t.id] = t;
+      for (final polyRings in t.polygons) {
+        if (polyRings.isEmpty) continue;
+        territoryFeatures.add(
+          Feature<Polygon>(
+            geometry: Polygon.from(
+              polyRings
+                  .map(
+                    (ring) => ring
+                        .map((p) => Geographic(lon: p.lng, lat: p.lat))
+                        .toList(growable: false),
+                  )
+                  .toList(growable: false),
             ),
-          )
-          .toList(growable: false);
+            properties: <String, Object?>{
+              'territoryId': t.id,
+              'color': t.colorHex,
+            },
+          ),
+        );
+      }
+    }
 
+    if (territoryFeatures.isNotEmpty) {
       layers.add(
         PolygonLayer(
-          id: 'territory-$i-${t.id}',
-          polygons: features,
-          color: Literal(baseColor.withValues(alpha: 0.30)),
-          outlineColor: Literal(baseColor),
-          onClick: (_) => widget.viewModel.selectTerritory(t),
+          id: 'velasso-territories',
+          polygons: territoryFeatures,
+          color: Expression.get('color')
+              .convertToColor(<Expression<Object?>>[Expression.literal(c.emerald)]),
+          opacity: const Literal(0.34),
+          outlineColor: Expression.get('color')
+              .convertToColor(<Expression<Object?>>[Expression.literal(c.emerald)]),
+          onClick: (event) {
+            final id = event.feature.properties['territoryId'] as String?;
+            final selected = id != null ? byId[id] : null;
+            if (selected != null) {
+              widget.viewModel.selectTerritory(selected);
+            }
+          },
         ),
       );
     }
