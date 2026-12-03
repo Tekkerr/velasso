@@ -5,6 +5,28 @@ import 'package:velasso/domain/models/territory_models.dart';
 import 'package:velasso/ui/core/velasso_theme.dart';
 import 'package:velasso/ui/features/profile/profile_view_model.dart';
 
+typedef InspectRiderCallback = void Function(String userId, {String? rideId});
+
+enum _TournamentSortColumn {
+  points(2),
+  radius(3),
+  area(4),
+  distance(5);
+
+  const _TournamentSortColumn(this.columnIndex);
+  final int columnIndex;
+}
+
+enum _AdminRideFilter {
+  all('Все'),
+  closed('С захватом'),
+  open('Незамкнутые'),
+  archived('Архив');
+
+  const _AdminRideFilter(this.label);
+  final String label;
+}
+
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({
     super.key,
@@ -13,7 +35,7 @@ class ProfileScreen extends StatefulWidget {
   });
 
   final ProfileViewModel viewModel;
-  final ValueChanged<String>? onInspectRider;
+  final InspectRiderCallback? onInspectRider;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -23,6 +45,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _editNameCtrl = TextEditingController();
   final _clubNameCtrl = TextEditingController();
   final _inviteCtrl = TextEditingController();
+
+  _TournamentSortColumn _sortColumn = _TournamentSortColumn.points;
+  bool _sortAscending = false;
+  _AdminRideFilter _adminFilter = _AdminRideFilter.all;
 
   @override
   void initState() {
@@ -74,7 +100,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           final vm = widget.viewModel;
           return Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
+              constraints: const BoxConstraints(maxWidth: 920),
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: <Widget>[
@@ -108,6 +134,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _buildAuthCard(vm, c)
                   else if (vm.profile != null) ...<Widget>[
                     _buildProfileCard(vm, c),
+                    if (vm.profile!.isAdmin) ...<Widget>[
+                      const SizedBox(height: 14),
+                      _buildAdminCard(vm, c),
+                    ],
                     const SizedBox(height: 14),
                     _buildClubCard(vm, c),
                   ],
@@ -238,9 +268,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(
-                        p.displayName,
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.ink),
+                      Row(
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              p.displayName,
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.ink),
+                            ),
+                          ),
+                          if (p.isAdmin) ...<Widget>[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: c.rivalPurple.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                'АДМИН',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: c.rivalPurple,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       Text(
                         '@${p.username}${p.clubName != null ? " · Клуб «${p.clubName}»" : ""}',
@@ -261,18 +315,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
             const SizedBox(height: 14),
-            Row(
+            Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
-                Expanded(
-                  child: Text(
-                    'Территория: ${formatArea(p.totalAreaM2)}',
-                    style: VelassoTheme.tabularMetricStyle.copyWith(color: c.emerald, fontSize: 15),
-                  ),
+                Text(
+                  'Территория: ${formatArea(p.totalAreaM2)}',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(color: c.emerald, fontSize: 15),
+                ),
+                Text(
+                  'Очки сезона: ${p.seasonPoints}',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(color: c.cyan, fontSize: 15),
+                ),
+                Text(
+                  'Макс. радиус: ${p.maxRadiusKm.toStringAsFixed(1)} км',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(color: c.ink, fontSize: 14),
                 ),
                 Text(
                   'Пробег: ${formatDistance(p.totalDistanceM)}',
-                  style: VelassoTheme.tabularMetricStyle.copyWith(color: c.ink, fontSize: 15),
+                  style: VelassoTheme.tabularMetricStyle.copyWith(color: c.ink, fontSize: 14),
                 ),
+                if (widget.onInspectRider != null)
+                  OutlinedButton.icon(
+                    onPressed: () => widget.onInspectRider!(p.id),
+                    icon: Icon(Icons.route_outlined, size: 16, color: c.cyan),
+                    label: const Text('Мои маршруты на карте'),
+                  ),
               ],
             ),
             const SizedBox(height: 12),
@@ -467,22 +536,194 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  List<TournamentEntry> _sortedTournamentEntries(List<TournamentEntry> entries) {
+    final copy = List<TournamentEntry>.from(entries);
+    copy.sort((a, b) {
+      final cmp = switch (_sortColumn) {
+        _TournamentSortColumn.points => a.seasonPoints.compareTo(b.seasonPoints),
+        _TournamentSortColumn.radius => a.maxRadiusKm.compareTo(b.maxRadiusKm),
+        _TournamentSortColumn.area => a.totalAreaM2.compareTo(b.totalAreaM2),
+        _TournamentSortColumn.distance => a.totalDistanceM.compareTo(b.totalDistanceM),
+      };
+      return _sortAscending ? cmp : -cmp;
+    });
+    return copy;
+  }
+
+  void _onSortTournament(_TournamentSortColumn column, bool ascending) {
+    setState(() {
+      _sortColumn = column;
+      _sortAscending = ascending;
+    });
+  }
+
   Widget _buildLeaderboardCard(ProfileViewModel vm, VelassoColors c) {
+    final season = vm.tournament.season;
+    final entries = _sortedTournamentEntries(vm.tournament.entries);
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(
-              'Рейтинг территорий',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.ink),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        season?.title ?? 'Турнирная таблица сезона',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.ink),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Очки начисляются ежедневно за удержание зон с бонусом за дальний радиус от старта (> 3 км).',
+                        style: TextStyle(fontSize: 12, color: c.mutedInk),
+                      ),
+                    ],
+                  ),
+                ),
+                if (season != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: c.emerald.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${season.daysLeft} дн.',
+                      style: VelassoTheme.tabularMetricStyle.copyWith(
+                        fontSize: 12,
+                        color: c.emerald,
+                      ),
+                    ),
+                  ),
+              ],
             ),
-            const SizedBox(height: 10),
-            if (vm.leaderboard.isEmpty)
+            const SizedBox(height: 12),
+            if (entries.isEmpty && vm.leaderboard.isEmpty)
               Text(
-                'Пока нет захваченных территорий. Будьте первым!',
+                'Пока нет замкнутых заездов. Закройте первый круг (старт–финиш ≤ 300 м)!',
                 style: TextStyle(fontSize: 13, color: c.mutedInk),
+              )
+            else if (entries.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  headingRowHeight: 38,
+                  dataRowMinHeight: 46,
+                  dataRowMaxHeight: 54,
+                  columnSpacing: 16,
+                  horizontalMargin: 8,
+                  sortColumnIndex: _sortColumn.columnIndex,
+                  sortAscending: _sortAscending,
+                  columns: <DataColumn>[
+                    const DataColumn(label: Text('#'), numeric: true),
+                    const DataColumn(label: Text('Участник')),
+                    DataColumn(
+                      label: const Text('Очки'),
+                      numeric: true,
+                      onSort: (_, asc) =>
+                          _onSortTournament(_TournamentSortColumn.points, asc),
+                    ),
+                    DataColumn(
+                      label: const Text('Радиус'),
+                      numeric: true,
+                      onSort: (_, asc) =>
+                          _onSortTournament(_TournamentSortColumn.radius, asc),
+                    ),
+                    DataColumn(
+                      label: const Text('Зона'),
+                      numeric: true,
+                      onSort: (_, asc) =>
+                          _onSortTournament(_TournamentSortColumn.area, asc),
+                    ),
+                    DataColumn(
+                      label: const Text('Пробег'),
+                      numeric: true,
+                      onSort: (_, asc) =>
+                          _onSortTournament(_TournamentSortColumn.distance, asc),
+                    ),
+                  ],
+                  rows: entries.map((e) {
+                    return DataRow(
+                      onSelectChanged: widget.onInspectRider != null
+                          ? (_) => widget.onInspectRider!(e.id)
+                          : null,
+                      cells: <DataCell>[
+                        DataCell(
+                          Text(
+                            '#${e.rank}',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(color: c.mutedInk),
+                          ),
+                        ),
+                        DataCell(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: _parseColor(e.colorHex),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    e.displayName,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: c.ink,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  Text(
+                                    '@${e.username}${e.clubName != null ? " · ${e.clubName}" : ""}',
+                                    style: TextStyle(fontSize: 11, color: c.mutedInk),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            '${e.seasonPoints}${e.dailyPoints > 0 ? " (+${e.dailyPoints})" : ""}',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(
+                              color: c.cyan,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            '${e.maxRadiusKm.toStringAsFixed(1)} км',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(color: c.ink),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            formatArea(e.totalAreaM2),
+                            style: VelassoTheme.tabularMetricStyle.copyWith(color: c.emerald),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            formatDistance(e.totalDistanceM),
+                            style: VelassoTheme.tabularMetricStyle.copyWith(color: c.mutedInk),
+                          ),
+                        ),
+                      ],
+                    );
+                  }).toList(growable: false),
+                ),
               )
             else
               ...vm.leaderboard.asMap().entries.map((entry) {
@@ -532,15 +773,217 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           formatArea(r.totalAreaM2),
                           style: VelassoTheme.tabularMetricStyle.copyWith(color: c.emerald),
                         ),
-                        if (widget.onInspectRider != null) ...<Widget>[
-                          const SizedBox(width: 4),
-                          Icon(Icons.chevron_right, size: 18, color: c.mutedInk),
-                        ],
                       ],
                     ),
                   ),
                 );
               }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdminCard(ProfileViewModel vm, VelassoColors c) {
+    final data = vm.adminDashboard;
+    final filteredRides = (data?.rides ?? const <AdminRideItem>[]).where((r) {
+      return switch (_adminFilter) {
+        _AdminRideFilter.all => true,
+        _AdminRideFilter.closed => !r.isArchived && r.capturedAreaM2 > 0,
+        _AdminRideFilter.open => !r.isArchived && r.capturedAreaM2 <= 0,
+        _AdminRideFilter.archived => r.isArchived,
+      };
+    }).toList(growable: false);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Панель администратора',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.ink),
+                    ),
+                    Text(
+                      'Просмотр всех заездов, незамкнутых треков и модерация карты',
+                      style: TextStyle(fontSize: 12, color: c.mutedInk),
+                    ),
+                  ],
+                ),
+                FilledButton.icon(
+                  onPressed: vm.isModerating
+                      ? null
+                      : () => vm.moderateRide(action: 'recalculate_all'),
+                  icon: vm.isModerating
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.sync, size: 16),
+                  label: const Text('Пересчитать карту и очки'),
+                ),
+              ],
+            ),
+            if (data != null) ...<Widget>[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  _AdminStatChip(label: 'Игроков', value: '${data.totalUsers}', color: c.ink),
+                  _AdminStatChip(label: 'Замкнутых ≤300м', value: '${data.closedRides}', color: c.emerald),
+                  _AdminStatChip(label: 'Незамкнутых', value: '${data.openRides}', color: c.cyan),
+                  _AdminStatChip(label: 'Архив', value: '${data.archivedRides}', color: c.mutedInk),
+                  _AdminStatChip(label: 'Активных зон', value: '${data.activeTerritories}', color: c.rivalPurple),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _AdminRideFilter.values
+                    .map(
+                      (f) => ChoiceChip(
+                        label: Text(f.label),
+                        selected: _adminFilter == f,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(() => _adminFilter = f),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+              const SizedBox(height: 10),
+              if (filteredRides.isEmpty)
+                Text(
+                  'Нет заездов в выбранном фильтре.',
+                  style: TextStyle(fontSize: 13, color: c.mutedInk),
+                )
+              else
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    headingRowHeight: 36,
+                    dataRowMinHeight: 46,
+                    dataRowMaxHeight: 54,
+                    columnSpacing: 14,
+                    horizontalMargin: 8,
+                    columns: const <DataColumn>[
+                      DataColumn(label: Text('Участник')),
+                      DataColumn(label: Text('Заезд')),
+                      DataColumn(label: Text('Дист.'), numeric: true),
+                      DataColumn(label: Text('Разрыв'), numeric: true),
+                      DataColumn(label: Text('Зона'), numeric: true),
+                      DataColumn(label: Text('Действия')),
+                    ],
+                    rows: filteredRides.take(50).map((r) {
+                      final isOpenGap = r.startFinishGapM > 300;
+                      return DataRow(
+                        cells: <DataCell>[
+                          DataCell(
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  r.displayName,
+                                  style: TextStyle(fontWeight: FontWeight.w600, color: c.ink, fontSize: 12),
+                                ),
+                                Text(
+                                  '@${r.username}',
+                                  style: TextStyle(fontSize: 11, color: c.mutedInk),
+                                ),
+                              ],
+                            ),
+                          ),
+                          DataCell(
+                            Text(
+                              r.title,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: r.isArchived ? c.mutedInk : c.ink,
+                              ),
+                            ),
+                          ),
+                          DataCell(
+                            Text(
+                              formatDistance(r.distanceM),
+                              style: VelassoTheme.tabularMetricStyle.copyWith(fontSize: 12),
+                            ),
+                          ),
+                          DataCell(
+                            Text(
+                              '${r.startFinishGapM.round()} м',
+                              style: VelassoTheme.tabularMetricStyle.copyWith(
+                                fontSize: 12,
+                                color: isOpenGap ? c.heartCoral : c.emerald,
+                              ),
+                            ),
+                          ),
+                          DataCell(
+                            Text(
+                              r.capturedAreaM2 > 0 ? formatArea(r.capturedAreaM2) : '—',
+                              style: VelassoTheme.tabularMetricStyle.copyWith(
+                                fontSize: 12,
+                                color: r.capturedAreaM2 > 0 ? c.emerald : c.mutedInk,
+                              ),
+                            ),
+                          ),
+                          DataCell(
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                if (!r.isArchived && widget.onInspectRider != null)
+                                  IconButton(
+                                    tooltip: 'Показать трек на карте',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () =>
+                                        widget.onInspectRider!(r.userId, rideId: r.id),
+                                    icon: Icon(Icons.map_outlined, size: 18, color: c.cyan),
+                                  ),
+                                if (!r.isArchived && r.capturedAreaM2 > 0)
+                                  IconButton(
+                                    tooltip: 'Снять захват зоны',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: vm.isModerating
+                                        ? null
+                                        : () => vm.moderateRide(
+                                              rideId: r.id,
+                                              action: 'strip_territory',
+                                            ),
+                                    icon: Icon(Icons.layers_clear_outlined, size: 18, color: c.rivalPurple),
+                                  ),
+                                if (!r.isArchived)
+                                  IconButton(
+                                    tooltip: 'Отправить в архив',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: vm.isModerating
+                                        ? null
+                                        : () => vm.moderateRide(
+                                              rideId: r.id,
+                                              action: 'archive',
+                                            ),
+                                    icon: Icon(Icons.archive_outlined, size: 18, color: c.heartCoral),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    }).toList(growable: false),
+                  ),
+                ),
+            ],
           ],
         ),
       ),
@@ -599,6 +1042,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AdminStatChip extends StatelessWidget {
+  const _AdminStatChip({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            value,
+            style: VelassoTheme.tabularMetricStyle.copyWith(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(fontSize: 12, color: c.mutedInk),
+          ),
+        ],
       ),
     );
   }

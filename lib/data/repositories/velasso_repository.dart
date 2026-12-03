@@ -37,14 +37,11 @@ class VelassoRepository {
   ParsedRideWithLoop parseRideFile({
     required Uint8List bytes,
     required String fileName,
-    List<List<List<LatLngPoint>>> baseTerritoryPolygons =
-        const <List<List<LatLngPoint>>>[],
   }) {
     return _parseRideFileOnWorker(
       _ParseArgs(
         bytes: bytes,
         fileName: fileName,
-        baseTerritoryPolygons: baseTerritoryPolygons,
       ),
     );
   }
@@ -54,13 +51,10 @@ class VelassoRepository {
   Future<ParsedRideWithLoop> parseRideFileAsync({
     required Uint8List bytes,
     required String fileName,
-    List<List<List<LatLngPoint>>> baseTerritoryPolygons =
-        const <List<List<LatLngPoint>>>[],
   }) {
     final args = _ParseArgs(
       bytes: bytes,
       fileName: fileName,
-      baseTerritoryPolygons: baseTerritoryPolygons,
     );
     if (kIsWeb) {
       return Future<ParsedRideWithLoop>.microtask(() => _parseRideFileOnWorker(args));
@@ -71,13 +65,10 @@ class VelassoRepository {
   ParsedRideWithLoop prepareRecordedRide({
     required List<TrackPoint> points,
     required String title,
-    List<List<List<LatLngPoint>>> baseTerritoryPolygons =
-        const <List<List<LatLngPoint>>>[],
   }) {
     final ride = buildRideFromRecordedPoints(points, title: title);
     final loop = detectStreetLoop(
       ride.points.map((p) => p.point).toList(growable: false),
-      baseTerritoryPolygons: baseTerritoryPolygons,
     );
 
     return ParsedRideWithLoop(
@@ -125,12 +116,16 @@ class VelassoRepository {
     );
   }
 
-  Future<List<List<List<LatLngPoint>>>> fetchMyActiveTerritoryPolygons() =>
-      _supabase.fetchMyActiveTerritoryPolygons();
   Future<List<RideRecord>> fetchMyRides() => _supabase.fetchMyRides();
   Future<void> deleteRide(String rideId) => _supabase.deleteRide(rideId);
   Future<RiderShowcase?> fetchRiderShowcase(String userId) =>
       _supabase.fetchRiderShowcase(userId);
+  Future<TournamentStandings> fetchTournamentStandings() =>
+      _supabase.fetchTournamentStandings();
+  Future<AdminDashboardData?> fetchAdminDashboard() =>
+      _supabase.fetchAdminDashboard();
+  Future<void> adminModerateRide({String? rideId, required String action}) =>
+      _supabase.adminModerateRide(rideId: rideId, action: action);
   Future<List<BattleEvent>> fetchRecentBattles() =>
       _supabase.fetchRecentBattles();
   Future<RiderProfile?> fetchCurrentProfile() => _supabase.fetchCurrentProfile();
@@ -182,11 +177,9 @@ class _ParseArgs {
   const _ParseArgs({
     required this.bytes,
     required this.fileName,
-    this.baseTerritoryPolygons = const <List<List<LatLngPoint>>>[],
   });
   final Uint8List bytes;
   final String fileName;
-  final List<List<List<LatLngPoint>>> baseTerritoryPolygons;
 }
 
 ParsedRideWithLoop _parseRideFileOnWorker(_ParseArgs args) {
@@ -208,7 +201,6 @@ ParsedRideWithLoop _parseRideFileOnWorker(_ParseArgs args) {
 
   final loop = detectStreetLoop(
     ride.points.map((p) => p.point).toList(growable: false),
-    baseTerritoryPolygons: args.baseTerritoryPolygons,
   );
 
   return ParsedRideWithLoop(

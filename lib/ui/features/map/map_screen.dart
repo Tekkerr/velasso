@@ -302,24 +302,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             outlineColor: Literal(c.emerald),
           ),
         );
-        if (captured.closingChord case final chord?) {
-          layers.add(
-            PolylineLayer(
-              id: 'pending-closing-chord',
-              polylines: <Feature<LineString>>[
-                Feature<LineString>(
-                  geometry: LineString.from(<Geographic>[
-                    Geographic(lon: chord.$1.lng, lat: chord.$1.lat),
-                    Geographic(lon: chord.$2.lng, lat: chord.$2.lat),
-                  ]),
-                ),
-              ],
-              color: Literal(c.emerald),
-              width: const Literal(3),
-              dashArray: const Literal<List<num>>(<num>[2, 2]),
-            ),
-          );
-        }
       }
 
       final routeCoords = pending.ride.points
@@ -788,7 +770,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           _PendingRideSheet(
                             prepared: vm.pendingImport!,
                             loopMessage: vm.describePendingImport(vm.pendingImport!),
-                            isArchival: !vm.canRideClaimTerritory(vm.pendingImport!.ride),
+                            isArchival: !vm.canRideClaimTerritory(vm.pendingImport!.ride) ||
+                                vm.pendingImport!.loopResult is! LoopCaptured,
                             isSubmitting: vm.isSubmitting,
                             isAuthenticated: vm.isAuthenticated,
                             onZoomToLoop: _focusPendingRide,
@@ -1391,7 +1374,8 @@ class _RiderShowcaseSheet extends StatelessWidget {
                         ...showcase.rides.map(
                           (ride) => ChoiceChip(
                             label: Text(
-                              '${ride.title} · ${formatDistance(ride.distanceM)}',
+                              '${ride.title} · ${formatDistance(ride.distanceM)}'
+                              '${ride.capturedAreaM2 <= 0 ? " · не замкнут" : ""}',
                               style: VelassoTheme.tabularMetricStyle.copyWith(fontSize: 12),
                             ),
                             selected: selectedRideId == ride.id,

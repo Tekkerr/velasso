@@ -21,6 +21,10 @@ class RiderProfile {
     this.clubName,
     this.totalAreaM2 = 0,
     this.totalDistanceM = 0,
+    this.isAdmin = false,
+    this.seasonPoints = 0,
+    this.totalPoints = 0,
+    this.maxRadiusKm = 0,
   });
 
   final String id;
@@ -31,6 +35,10 @@ class RiderProfile {
   final String? clubName;
   final double totalAreaM2;
   final double totalDistanceM;
+  final bool isAdmin;
+  final int seasonPoints;
+  final int totalPoints;
+  final double maxRadiusKm;
 
   factory RiderProfile.fromJson(Map<String, dynamic> json) {
     final clubs = json['clubs'];
@@ -43,6 +51,10 @@ class RiderProfile {
       clubName: clubs is Map<String, dynamic> ? clubs['name'] as String? : null,
       totalAreaM2: (json['total_area_m2'] as num?)?.toDouble() ?? 0,
       totalDistanceM: (json['total_distance_m'] as num?)?.toDouble() ?? 0,
+      isAdmin: json['is_admin'] == true,
+      seasonPoints: (json['season_points'] as num?)?.toInt() ?? 0,
+      totalPoints: (json['total_points'] as num?)?.toInt() ?? 0,
+      maxRadiusKm: (json['max_radius_km'] as num?)?.toDouble() ?? 0,
     );
   }
 }
@@ -291,6 +303,7 @@ class RiderShowcaseRide {
     required this.capturedAreaM2,
     required this.routePoints,
     required this.polygons,
+    this.startFinishGapM = 0,
   });
 
   final String id;
@@ -299,8 +312,206 @@ class RiderShowcaseRide {
   final int durationSec;
   final double distanceM;
   final double capturedAreaM2;
+  final double startFinishGapM;
   final List<LatLngPoint> routePoints;
   final List<List<List<LatLngPoint>>> polygons;
+}
+
+@immutable
+class TournamentSeason {
+  const TournamentSeason({
+    required this.id,
+    required this.slug,
+    required this.title,
+    required this.startsAt,
+    required this.endsAt,
+    required this.daysLeft,
+  });
+
+  final String id;
+  final String slug;
+  final String title;
+  final DateTime startsAt;
+  final DateTime endsAt;
+  final int daysLeft;
+
+  factory TournamentSeason.fromJson(Map<String, dynamic> json) {
+    return TournamentSeason(
+      id: json['id'] as String? ?? '',
+      slug: json['slug'] as String? ?? '',
+      title: json['title'] as String? ?? 'Текущий сезон',
+      startsAt:
+          DateTime.tryParse(json['starts_at'] as String? ?? '') ?? DateTime.now(),
+      endsAt:
+          DateTime.tryParse(json['ends_at'] as String? ?? '') ?? DateTime.now(),
+      daysLeft: (json['days_left'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+@immutable
+class TournamentEntry {
+  const TournamentEntry({
+    required this.rank,
+    required this.id,
+    required this.username,
+    required this.displayName,
+    required this.colorHex,
+    required this.seasonPoints,
+    required this.totalPoints,
+    required this.dailyPoints,
+    required this.maxRadiusKm,
+    required this.totalAreaM2,
+    required this.totalDistanceM,
+    required this.closedRidesCount,
+    this.clubName,
+  });
+
+  final int rank;
+  final String id;
+  final String username;
+  final String displayName;
+  final String colorHex;
+  final String? clubName;
+  final int seasonPoints;
+  final int totalPoints;
+  final int dailyPoints;
+  final double maxRadiusKm;
+  final double totalAreaM2;
+  final double totalDistanceM;
+  final int closedRidesCount;
+
+  factory TournamentEntry.fromJson(Map<String, dynamic> json) {
+    return TournamentEntry(
+      rank: (json['rank'] as num?)?.toInt() ?? 0,
+      id: json['id'] as String? ?? '',
+      username: json['username'] as String? ?? 'rider',
+      displayName: json['display_name'] as String? ?? 'Райдер',
+      colorHex: json['color_hex'] as String? ?? '#10B981',
+      clubName: json['club_name'] as String?,
+      seasonPoints: (json['season_points'] as num?)?.toInt() ?? 0,
+      totalPoints: (json['total_points'] as num?)?.toInt() ?? 0,
+      dailyPoints: (json['daily_points'] as num?)?.toInt() ?? 0,
+      maxRadiusKm: (json['max_radius_km'] as num?)?.toDouble() ?? 0,
+      totalAreaM2: (json['total_area_m2'] as num?)?.toDouble() ?? 0,
+      totalDistanceM: (json['total_distance_m'] as num?)?.toDouble() ?? 0,
+      closedRidesCount: (json['closed_rides_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+@immutable
+class TournamentStandings {
+  const TournamentStandings({
+    required this.entries,
+    this.season,
+  });
+
+  final TournamentSeason? season;
+  final List<TournamentEntry> entries;
+}
+
+@immutable
+class AdminRideItem {
+  const AdminRideItem({
+    required this.id,
+    required this.userId,
+    required this.username,
+    required this.displayName,
+    required this.colorHex,
+    required this.title,
+    required this.source,
+    required this.startedAt,
+    required this.durationSec,
+    required this.distanceM,
+    required this.capturedAreaM2,
+    required this.stolenAreaM2,
+    required this.startFinishGapM,
+    required this.isArchived,
+    this.avgSpeedKmh,
+  });
+
+  final String id;
+  final String userId;
+  final String username;
+  final String displayName;
+  final String colorHex;
+  final String title;
+  final String source;
+  final DateTime startedAt;
+  final int durationSec;
+  final double distanceM;
+  final double? avgSpeedKmh;
+  final double capturedAreaM2;
+  final double stolenAreaM2;
+  final double startFinishGapM;
+  final bool isArchived;
+
+  factory AdminRideItem.fromJson(Map<String, dynamic> json) {
+    return AdminRideItem(
+      id: json['id'] as String? ?? '',
+      userId: json['user_id'] as String? ?? '',
+      username: json['username'] as String? ?? 'rider',
+      displayName: json['display_name'] as String? ?? 'Райдер',
+      colorHex: json['color_hex'] as String? ?? '#10B981',
+      title: json['title'] as String? ?? 'Заезд',
+      source: json['source'] as String? ?? 'gpx',
+      startedAt:
+          DateTime.tryParse(json['started_at'] as String? ?? '') ?? DateTime.now(),
+      durationSec: (json['duration_sec'] as num?)?.toInt() ?? 0,
+      distanceM: (json['distance_m'] as num?)?.toDouble() ?? 0,
+      avgSpeedKmh: (json['avg_speed_kmh'] as num?)?.toDouble(),
+      capturedAreaM2: (json['captured_area_m2'] as num?)?.toDouble() ?? 0,
+      stolenAreaM2: (json['stolen_area_m2'] as num?)?.toDouble() ?? 0,
+      startFinishGapM: (json['start_finish_gap_m'] as num?)?.toDouble() ?? 0,
+      isArchived: json['is_archived'] == true,
+    );
+  }
+}
+
+@immutable
+class AdminDashboardData {
+  const AdminDashboardData({
+    required this.totalUsers,
+    required this.totalRides,
+    required this.closedRides,
+    required this.openRides,
+    required this.archivedRides,
+    required this.activeTerritories,
+    required this.rides,
+  });
+
+  final int totalUsers;
+  final int totalRides;
+  final int closedRides;
+  final int openRides;
+  final int archivedRides;
+  final int activeTerritories;
+  final List<AdminRideItem> rides;
+
+  factory AdminDashboardData.fromJson(Map<String, dynamic> json) {
+    final stats = json['stats'] is Map
+        ? Map<String, dynamic>.from(json['stats'] as Map)
+        : const <String, dynamic>{};
+    final rawRides = json['rides'];
+    final rides = <AdminRideItem>[];
+    if (rawRides is List) {
+      for (final item in rawRides) {
+        if (item is Map) {
+          rides.add(AdminRideItem.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return AdminDashboardData(
+      totalUsers: (stats['total_users'] as num?)?.toInt() ?? 0,
+      totalRides: (stats['total_rides'] as num?)?.toInt() ?? 0,
+      closedRides: (stats['closed_rides'] as num?)?.toInt() ?? 0,
+      openRides: (stats['open_rides'] as num?)?.toInt() ?? 0,
+      archivedRides: (stats['archived_rides'] as num?)?.toInt() ?? 0,
+      activeTerritories: (stats['active_territories'] as num?)?.toInt() ?? 0,
+      rides: rides,
+    );
+  }
 }
 
 @immutable

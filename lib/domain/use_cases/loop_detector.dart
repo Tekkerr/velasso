@@ -4,7 +4,7 @@ import 'package:clipper2/clipper2.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/track_point.dart';
 
-const double defaultMaxClosureGapMeters = 250.0;
+const double defaultMaxClosureGapMeters = 300.0;
 const double minLoopAreaM2 = 500.0;
 const double maxLoopAreaM2 = 10000000000.0; // 10,000 km^2 technical anti-GPS-glitch cap
 const double minLoopAverageWidthMeters = 12.0;
@@ -118,17 +118,21 @@ double _perpendicularDistanceMeters(
   return math.sqrt(rx * rx + ry * ry);
 }
 
-/// Detects closed street loops from a cycling GPS polyline using Clipper2
-/// morphological buffering (`ClipperOffset` + `PolyTree64`) and Paper.io base annexing.
+/// Detects closed street loops strictly when start and finish are within
+/// [maxClosureGapMeters] (default 300 m), using Clipper2 morphological corridor
+/// buffering (`ClipperOffset` + `PolyTree64`) to strip narrow out-and-back tails.
 LoopCaptureResult detectStreetLoop(
   List<LatLngPoint> rawPoints, {
   double maxClosureGapMeters = defaultMaxClosureGapMeters,
-  List<List<List<LatLngPoint>>> baseTerritoryPolygons =
-      const <List<List<LatLngPoint>>>[],
 }) {
   final deduped = _deduplicateAdjacent(rawPoints);
   if (deduped.length < 3) {
     return const LoopNotClosed(gapMeters: double.infinity);
+  }
+
+  final gap = haversineDistanceMeters(deduped.first, deduped.last);
+  if (gap > maxClosureGapMeters) {
+    return LoopNotClosed(gapMeters: gap);
   }
 
   final simplified = deduped.length > 20
@@ -136,93 +140,25 @@ LoopCaptureResult detectStreetLoop(
       : deduped;
 
   if (simplified.length < 3) {
-    return const LoopNotClosed(gapMeters: double.infinity);
+    return LoopNotClosed(gapMeters: gap);
   }
 
-  final gap = haversineDistanceMeters(simplified.first, simplified.last);
   final proj = _PlanarProjection(simplified);
-
-  if (gap <= maxClosureGapMeters) {
-    final faces = _extractLoopsWithClipper(
-      simplified,
-      proj: proj,
-      closeStartFinish: true,
-    );
-    if (faces.isEmpty) {
-      return LoopNotClosed(gapMeters: gap);
-    }
-    final totalAreaM2 = _sumRingAreas(faces);
-    if (totalAreaM2 > maxLoopAreaM2) {
-      return LoopExceedsLimit(areaM2: totalAreaM2, maxAreaM2: maxLoopAreaM2);
-    }
-    return LoopCaptured(
-      polygons: faces,
-      areaM2: totalAreaM2,
-      reason: LoopClosureReason.startFinishProximity,
-    );
+  final faces = _extractLoopsWithClipper(simplified, proj: proj);
+  if (faces.isEmpty) {
+    return LoopNotClosed(gapMeters: gap);
   }
 
-  final lassoFaces = _extractLoopsWithClipper(
-    simplified,
-    proj: proj,
-    closeStartFinish: false,
+  final totalAreaM2 = _sumRingAreas(faces);
+  if (totalAreaM2 > maxLoopAreaM2) {
+    return LoopExceedsLimit(areaM2: totalAreaM2, maxAreaM2: maxLoopAreaM2);
+  }
+
+  return LoopCaptured(
+    polygons: faces,
+    areaM2: totalAreaM2,
+    reason: LoopClosureReason.startFinishProximity,
   );
-  final lassoAreaM2 = _sumRingAreas(lassoFaces);
-
-  if (baseTerritoryPolygons.isNotEmpty) {
-    final paperIoFaces = _extractPaperIoBaseAnnex(
-      simplified,
-      proj: proj,
-      basePolygons: baseTerritoryPolygons,
-      maxGapMeters: maxClosureGapMeters,
-    );
-    final paperIoAreaM2 = _sumRingAreas(paperIoFaces);
-    if (paperIoFaces.isNotEmpty && paperIoAreaM2 > lassoAreaM2 + minLoopAreaM2) {
-      if (paperIoAreaM2 > maxLoopAreaM2) {
-        return LoopExceedsLimit(areaM2: paperIoAreaM2, maxAreaM2: maxLoopAreaM2);
-      }
-      return LoopCaptured(
-        polygons: paperIoFaces,
-        areaM2: paperIoAreaM2,
-        reason: LoopClosureReason.paperIoBaseAnnex,
-      );
-    }
-  }
-
-  final chordFaces = _extractLoopsWithClipper(
-    simplified,
-    proj: proj,
-    closeStartFinish: true,
-  );
-  final chordAreaM2 = _sumRingAreas(chordFaces);
-
-  final useChord = chordFaces.isNotEmpty &&
-      (lassoFaces.isEmpty || chordAreaM2 > lassoAreaM2 * 3.0);
-
-  if (useChord) {
-    if (chordAreaM2 > maxLoopAreaM2) {
-      return LoopExceedsLimit(areaM2: chordAreaM2, maxAreaM2: maxLoopAreaM2);
-    }
-    return LoopCaptured(
-      polygons: chordFaces,
-      areaM2: chordAreaM2,
-      reason: LoopClosureReason.autoClosedChord,
-      closingChord: (simplified.last, simplified.first),
-    );
-  }
-
-  if (lassoFaces.isNotEmpty) {
-    if (lassoAreaM2 > maxLoopAreaM2) {
-      return LoopExceedsLimit(areaM2: lassoAreaM2, maxAreaM2: maxLoopAreaM2);
-    }
-    return LoopCaptured(
-      polygons: lassoFaces,
-      areaM2: lassoAreaM2,
-      reason: LoopClosureReason.selfIntersectionLasso,
-    );
-  }
-
-  return LoopNotClosed(gapMeters: gap);
 }
 
 /// Checks whether a polygon ring has any non-adjacent segment intersections or
@@ -275,14 +211,13 @@ List<LatLngPoint> _deduplicateAdjacent(List<LatLngPoint> points) {
 List<List<LatLngPoint>> _extractLoopsWithClipper(
   List<LatLngPoint> points, {
   required _PlanarProjection proj,
-  required bool closeStartFinish,
 }) {
   final routePath = points.map(proj.toPoint64).toList(growable: false);
   final offset = ClipperOffset(miterLimit: 2.5, arcTolerance: 1.5 * _clipperScale);
   offset.addPath(
     routePath,
     joinType: JoinType.miter,
-    endType: closeStartFinish ? EndType.joined : EndType.round,
+    endType: EndType.joined,
   );
   final tree = offset.executeTree(delta: _corridorBufferMeters * _clipperScale);
 
@@ -309,123 +244,6 @@ List<List<LatLngPoint>> _extractLoopsWithClipper(
     }
   }
   return result;
-}
-
-/// Implements Paper.io base-annex capture: if a ride starts/ends on or within
-/// [maxGapMeters] of the rider's existing territory, the pocket enclosed
-/// between the GPS trace and the base perimeter is annexed.
-List<List<LatLngPoint>> _extractPaperIoBaseAnnex(
-  List<LatLngPoint> points, {
-  required _PlanarProjection proj,
-  required List<List<List<LatLngPoint>>> basePolygons,
-  required double maxGapMeters,
-}) {
-  final basePaths = <Path64>[];
-  for (final poly in basePolygons) {
-    for (var i = 0; i < poly.length; i++) {
-      final ring = poly[i];
-      if (ring.length < 3) continue;
-      final path = ring.map(proj.toPoint64).toList(growable: false);
-      // Outer rings must be positive, holes negative for FillRule.nonZero
-      final isOuter = i == 0;
-      if (isOuter) {
-        basePaths.add(path.isPositive ? path : path.reversedPath);
-      } else {
-        basePaths.add(path.isPositive ? path.reversedPath : path);
-      }
-    }
-  }
-  if (basePaths.isEmpty) return const <List<LatLngPoint>>[];
-
-  final bridgedPoints = List<LatLngPoint>.from(points);
-  final firstPt = proj.toXy(bridgedPoints.first);
-  final lastPt = proj.toXy(bridgedPoints.last);
-
-  final startAnchor = _nearestPointOnBase(firstPt, basePaths, maxGapMeters);
-  if (startAnchor != null && startAnchor.distMeters > 0.5) {
-    bridgedPoints.insert(0, proj.toLatLng(startAnchor.x, startAnchor.y));
-  }
-  final endAnchor = _nearestPointOnBase(lastPt, basePaths, maxGapMeters);
-  if (endAnchor != null && endAnchor.distMeters > 0.5) {
-    bridgedPoints.add(proj.toLatLng(endAnchor.x, endAnchor.y));
-  }
-
-  final routePath = bridgedPoints.map(proj.toPoint64).toList(growable: false);
-  final routeBuffer = Clipper.inflatePaths(
-    paths: <Path64>[routePath],
-    delta: _corridorBufferMeters * _clipperScale,
-    joinType: JoinType.round,
-    endType: EndType.round,
-    arcTolerance: 1.5 * _clipperScale,
-  );
-  if (routeBuffer.isEmpty) return const <List<LatLngPoint>>[];
-
-  final routeTouchMask = Clipper.inflatePaths(
-    paths: routeBuffer,
-    delta: 2.0 * _clipperScale,
-    joinType: JoinType.round,
-    endType: EndType.polygon,
-    arcTolerance: 2.0 * _clipperScale,
-  );
-
-  final unionTree = Clipper.booleanOpPolyTree(
-    clipType: ClipType.union,
-    subject: basePaths,
-    clip: routeBuffer,
-    fillRule: FillRule.nonZero,
-  );
-
-  final holes = <Path64>[];
-  _collectTreeHoles(unionTree, holes);
-  if (holes.isEmpty) return const <List<LatLngPoint>>[];
-
-  final erodedBase = Clipper.inflatePaths(
-    paths: basePaths,
-    delta: -0.5 * _clipperScale,
-    joinType: JoinType.miter,
-    endType: EndType.polygon,
-  );
-
-  final annexedRings = <List<LatLngPoint>>[];
-  for (final hole in holes) {
-    final positiveHole = hole.isPositive ? hole : hole.reversedPath;
-    if (positiveHole.area.abs() / (_clipperScale * _clipperScale) < minLoopAreaM2) {
-      continue;
-    }
-
-    final restored = Clipper.inflatePaths(
-      paths: <Path64>[positiveHole],
-      delta: (_corridorBufferMeters + 0.4) * _clipperScale,
-      joinType: JoinType.round,
-      endType: EndType.polygon,
-      arcTolerance: 1.5 * _clipperScale,
-    );
-    if (restored.isEmpty) continue;
-
-    final touchesNewRoute = Clipper.intersect(
-      subject: restored,
-      clip: routeTouchMask,
-      fillRule: FillRule.nonZero,
-    );
-    if (touchesNewRoute.isEmpty) continue;
-
-    final candidates = erodedBase.isNotEmpty
-        ? Clipper.difference(
-            subject: restored,
-            clip: erodedBase,
-            fillRule: FillRule.nonZero,
-          )
-        : restored;
-
-    for (final candidate in candidates) {
-      final ring = _validatedPathToLatLngRing(candidate, proj);
-      if (ring != null) {
-        annexedRings.add(ring);
-      }
-    }
-  }
-
-  return annexedRings;
 }
 
 void _collectTreeHoles(PolyPath64 node, List<Path64> out) {
@@ -478,49 +296,6 @@ double _ringPerimeterMeters(List<LatLngPoint> ring) {
     total += haversineDistanceMeters(ring[i], ring[i + 1]);
   }
   return total;
-}
-
-({double x, double y, double distMeters})? _nearestPointOnBase(
-  _Xy pt,
-  Paths64 basePaths,
-  double maxDistMeters,
-) {
-  var bestDistSq = maxDistMeters * maxDistMeters;
-  var found = false;
-  var bestX = 0.0;
-  var bestY = 0.0;
-
-  for (final path in basePaths) {
-    final n = path.length;
-    if (n < 2) continue;
-    for (var i = 0; i < n; i++) {
-      final a = path[i];
-      final b = path[(i + 1) % n];
-      final ax = a.x / _clipperScale;
-      final ay = a.y / _clipperScale;
-      final bx = b.x / _clipperScale;
-      final by = b.y / _clipperScale;
-
-      final dx = bx - ax;
-      final dy = by - ay;
-      final lenSq = dx * dx + dy * dy;
-      final t = lenSq > 0
-          ? (((pt.x - ax) * dx + (pt.y - ay) * dy) / lenSq).clamp(0.0, 1.0)
-          : 0.0;
-      final px = ax + t * dx;
-      final py = ay + t * dy;
-      final dSq = (pt.x - px) * (pt.x - px) + (pt.y - py) * (pt.y - py);
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq;
-        bestX = px;
-        bestY = py;
-        found = true;
-      }
-    }
-  }
-
-  if (!found) return null;
-  return (x: bestX, y: bestY, distMeters: math.sqrt(bestDistSq));
 }
 
 class _Xy {

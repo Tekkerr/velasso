@@ -8,8 +8,6 @@ import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
-import 'package:velasso/domain/models/track_point.dart';
-import 'package:velasso/domain/use_cases/loop_detector.dart';
 
 class MapViewModel extends ChangeNotifier {
   MapViewModel({
@@ -134,12 +132,12 @@ class MapViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> inspectRider(String userId) async {
+  Future<void> inspectRider(String userId, {String? initialRideId}) async {
     _selectedTerritory = null;
     _pendingImport = null;
     _lastSubmission = null;
     _errorMessage = null;
-    _selectedShowcaseRideId = null;
+    _selectedShowcaseRideId = initialRideId;
     _isLoadingShowcase = true;
     notifyListeners();
 
@@ -147,10 +145,15 @@ class MapViewModel extends ChangeNotifier {
       final showcase = await _repo.fetchRiderShowcase(userId);
       if (showcase == null) {
         _errorMessage = 'Не удалось загрузить профиль участника.';
+        _selectedShowcaseRideId = null;
+      } else if (initialRideId != null &&
+          !showcase.rides.any((r) => r.id == initialRideId)) {
+        _selectedShowcaseRideId = null;
       }
       _inspectedRider = showcase;
     } catch (e) {
       _errorMessage = 'Не удалось загрузить маршруты участника: $e';
+      _selectedShowcaseRideId = null;
     } finally {
       _isLoadingShowcase = false;
       notifyListeners();
@@ -170,23 +173,6 @@ class MapViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<List<List<List<LatLngPoint>>>> _resolveMyBaseTerritoryPolygons() async {
-    final uid = _repo.currentUserId;
-    if (uid == null) return const <List<List<LatLngPoint>>>[];
-
-    if (_layerMode == MapLayerMode.players) {
-      final own = _territories.where((t) => t.id == uid).firstOrNull;
-      if (own != null && own.polygons.isNotEmpty) {
-        return own.polygons;
-      }
-    }
-    try {
-      return await _repo.fetchMyActiveTerritoryPolygons();
-    } catch (_) {
-      return const <List<List<LatLngPoint>>>[];
-    }
-  }
-
   Future<void> pickAndParseRideFile() async {
     _errorMessage = null;
     _lastSubmission = null;
@@ -204,11 +190,9 @@ class MapViewModel extends ChangeNotifier {
         return;
       }
 
-      final basePolys = await _resolveMyBaseTerritoryPolygons();
       _pendingImport = await _repo.parseRideFileAsync(
         bytes: bytes,
         fileName: file.name,
-        baseTerritoryPolygons: basePolys,
       );
       notifyListeners();
     } catch (e) {
@@ -222,26 +206,7 @@ class MapViewModel extends ChangeNotifier {
     _selectedShowcaseRideId = null;
     _lastSubmission = null;
     _errorMessage = null;
-
-    var resolved = prepared;
-    final uid = _repo.currentUserId;
-    if (uid != null && _layerMode == MapLayerMode.players) {
-      final own = _territories.where((t) => t.id == uid).firstOrNull;
-      if (own != null && own.polygons.isNotEmpty) {
-        final loop = detectStreetLoop(
-          prepared.ride.points.map((p) => p.point).toList(growable: false),
-          baseTerritoryPolygons: own.polygons,
-        );
-        resolved = ParsedRideWithLoop(
-          ride: prepared.ride,
-          loopResult: loop,
-          rawBytes: prepared.rawBytes,
-          fileExtension: prepared.fileExtension,
-        );
-      }
-    }
-
-    _pendingImport = resolved;
+    _pendingImport = prepared;
     notifyListeners();
   }
 
@@ -319,21 +284,12 @@ class MapViewModel extends ChangeNotifier {
 
   String describePendingLoop(LoopCaptureResult loop) {
     return switch (loop) {
-      LoopCaptured(:final areaM2, :final reason, :final closingChord) =>
-        switch (reason) {
-          LoopClosureReason.selfIntersectionLasso =>
-            'Петля-лассо замкнута (хвост отсечён): ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
-          LoopClosureReason.paperIoBaseAnnex =>
-            'Прирезка к вашей территории (Paper.io): +${(areaM2 / 1000000).toStringAsFixed(2)} км²',
-          LoopClosureReason.autoClosedChord =>
-            'Незамкнутый трек автоматически замкнут по прямой'
-                '${closingChord != null ? " (${(haversineDistanceMeters(closingChord.$1, closingChord.$2) / 1000).toStringAsFixed(1)} км)" : ""}'
-                ': ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+      LoopCaptured(:final areaM2, :final reason) => switch (reason) {
           LoopClosureReason.startFinishProximity =>
-            'Контур замкнут по улицам: ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+            'Круг замкнут (старт–финиш ≤ 300 м): ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
         },
       LoopNotClosed(:final gapMeters) =>
-        'Контур не замкнут (разрыв ${gapMeters.round()} м). Заезд сохранится без захвата территории.',
+        'Контур не замкнут (старт–финиш ${gapMeters.isFinite ? "${gapMeters.round()} м" : "> 300 м"}). Трек сохранится в «Заезды» без захвата карты.',
       LoopExceedsLimit(:final areaM2) =>
         'Площадь петли ${(areaM2 / 1000000).toStringAsFixed(1)} км² превышает технический лимит.',
     };

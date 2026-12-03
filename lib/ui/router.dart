@@ -72,7 +72,13 @@ GoRouter createVelassoRouter({
             routes: <RouteBase>[
               GoRoute(
                 path: '/rides',
-                builder: (context, state) => RidesScreen(viewModel: ridesViewModel),
+                builder: (context, state) => RidesScreen(
+                  viewModel: ridesViewModel,
+                  onShowRideOnMap: (ride) {
+                    mapViewModel.inspectRider(ride.userId, initialRideId: ride.id);
+                    context.go('/map');
+                  },
+                ),
               ),
             ],
           ),
@@ -82,8 +88,8 @@ GoRouter createVelassoRouter({
                 path: '/profile',
                 builder: (context, state) => ProfileScreen(
                   viewModel: profileViewModel,
-                  onInspectRider: (userId) {
-                    mapViewModel.inspectRider(userId);
+                  onInspectRider: (userId, {String? rideId}) {
+                    mapViewModel.inspectRider(userId, initialRideId: rideId);
                     context.go('/map');
                   },
                 ),

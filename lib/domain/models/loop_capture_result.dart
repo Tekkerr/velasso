@@ -3,9 +3,6 @@ import 'package:velasso/domain/models/track_point.dart';
 
 enum LoopClosureReason {
   startFinishProximity,
-  selfIntersectionLasso,
-  autoClosedChord,
-  paperIoBaseAnnex,
 }
 
 @immutable
@@ -18,13 +15,11 @@ final class LoopCaptured extends LoopCaptureResult {
     required this.polygons,
     required this.areaM2,
     required this.reason,
-    this.closingChord,
   });
 
   final List<List<LatLngPoint>> polygons;
   final double areaM2;
   final LoopClosureReason reason;
-  final (LatLngPoint, LatLngPoint)? closingChord;
 
   Map<String, dynamic> toMultiPolygonGeoJson() {
     final multiCoords = polygons.map((ring) {

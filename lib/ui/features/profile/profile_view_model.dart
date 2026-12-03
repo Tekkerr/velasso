@@ -7,13 +7,17 @@ import 'package:velasso/data/services/supabase_service.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 
 class ProfileViewModel extends ChangeNotifier {
-  ProfileViewModel({required VelassoRepository repository}) : _repo = repository {
+  ProfileViewModel({
+    required VelassoRepository repository,
+    this.onDataMutated,
+  }) : _repo = repository {
     _authSub = _repo.authChanges.listen((_) {
       loadAll();
     });
   }
 
   final VelassoRepository _repo;
+  final VoidCallback? onDataMutated;
   StreamSubscription<dynamic>? _authSub;
   Timer? _tgPollTimer;
 
@@ -31,6 +35,16 @@ class ProfileViewModel extends ChangeNotifier {
 
   List<RiderProfile> _leaderboard = const <RiderProfile>[];
   List<RiderProfile> get leaderboard => _leaderboard;
+
+  TournamentStandings _tournament =
+      const TournamentStandings(entries: <TournamentEntry>[]);
+  TournamentStandings get tournament => _tournament;
+
+  AdminDashboardData? _adminDashboard;
+  AdminDashboardData? get adminDashboard => _adminDashboard;
+
+  bool _isModerating = false;
+  bool get isModerating => _isModerating;
 
   List<ClubSummary> _clubs = const <ClubSummary>[];
   List<ClubSummary> get clubs => _clubs;
@@ -73,14 +87,47 @@ class ProfileViewModel extends ChangeNotifier {
 
     try {
       _profile = await _repo.fetchCurrentProfile();
+      _tournament = await _repo.fetchTournamentStandings();
       _leaderboard = await _repo.fetchLeaderboard();
       _clubs = await _repo.fetchClubs();
       _battles = await _repo.fetchRecentBattles();
       _socialStatus = await _repo.fetchSocialAuthStatus();
+      if (_profile?.isAdmin == true) {
+        _adminDashboard = await _repo.fetchAdminDashboard();
+      } else {
+        _adminDashboard = null;
+      }
     } catch (e) {
       _errorMessage = 'Ошибка загрузки данных профиля: $e';
     } finally {
       _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> moderateRide({
+    String? rideId,
+    required String action,
+  }) async {
+    if (_profile?.isAdmin != true || _isModerating) return;
+    _isModerating = true;
+    _errorMessage = null;
+    _infoMessage = null;
+    notifyListeners();
+
+    try {
+      await _repo.adminModerateRide(rideId: rideId, action: action);
+      _infoMessage = switch (action) {
+        'strip_territory' => 'Захват территории с заезда снят, карта и очки пересчитаны.',
+        'archive' => 'Заезд отправлен в архив, карта и очки пересчитаны.',
+        _ => 'Карта территорий и ежедневные очки за радиус пересчитаны.',
+      };
+      await loadAll();
+      onDataMutated?.call();
+    } catch (e) {
+      _errorMessage = 'Ошибка модерации: $e';
+    } finally {
+      _isModerating = false;
       notifyListeners();
     }
   }

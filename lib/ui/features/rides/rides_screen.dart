@@ -10,9 +10,14 @@ import 'package:velasso/ui/core/velasso_theme.dart';
 import 'package:velasso/ui/features/rides/rides_view_model.dart';
 
 class RidesScreen extends StatefulWidget {
-  const RidesScreen({super.key, required this.viewModel});
+  const RidesScreen({
+    super.key,
+    required this.viewModel,
+    this.onShowRideOnMap,
+  });
 
   final RidesViewModel viewModel;
+  final ValueChanged<RideRecord>? onShowRideOnMap;
 
   @override
   State<RidesScreen> createState() => _RidesScreenState();
@@ -148,6 +153,7 @@ class _RidesScreenState extends State<RidesScreen> {
                               ride: vm.selected!,
                               onDeleteRide: (ride) =>
                                   _confirmAndDeleteRide(context, ride),
+                              onShowOnMap: widget.onShowRideOnMap,
                             )
                           : const SizedBox.shrink(),
                     ),
@@ -171,6 +177,12 @@ class _RidesScreenState extends State<RidesScreen> {
                             r,
                             popOnSuccess: true,
                           ),
+                          onShowOnMap: widget.onShowRideOnMap != null
+                              ? (r) {
+                                  Navigator.of(routeContext).pop();
+                                  widget.onShowRideOnMap!(r);
+                                }
+                              : null,
                         ),
                       ),
                     ),
@@ -284,10 +296,12 @@ class _RideDetailPane extends StatelessWidget {
   const _RideDetailPane({
     required this.ride,
     required this.onDeleteRide,
+    this.onShowOnMap,
   });
 
   final RideRecord ride;
   final ValueChanged<RideRecord> onDeleteRide;
+  final ValueChanged<RideRecord>? onShowOnMap;
 
   String _formatRideDate(DateTime dt) {
     final local = dt.toLocal();
@@ -425,6 +439,13 @@ class _RideDetailPane extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
+                        if (onShowOnMap != null)
+                          IconButton(
+                            tooltip: 'Показать трек на карте',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => onShowOnMap!(ride),
+                            icon: Icon(Icons.map_outlined, color: c.cyan),
+                          ),
                         IconButton(
                           tooltip: 'Удалить заезд',
                           visualDensity: VisualDensity.compact,
@@ -491,6 +512,12 @@ class _RideDetailPane extends StatelessWidget {
                             ),
                           ],
                         ),
+                        if (onShowOnMap != null)
+                          OutlinedButton.icon(
+                            onPressed: () => onShowOnMap!(ride),
+                            icon: Icon(Icons.map_outlined, size: 17, color: c.cyan),
+                            label: const Text('Показать на карте'),
+                          ),
                       ],
                     ),
                   ],

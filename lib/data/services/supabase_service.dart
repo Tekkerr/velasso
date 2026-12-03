@@ -432,6 +432,7 @@ class SupabaseService {
             durationSec: (rm['duration_sec'] as num?)?.toInt() ?? 0,
             distanceM: (rm['distance_m'] as num?)?.toDouble() ?? 0,
             capturedAreaM2: (rm['captured_area_m2'] as num?)?.toDouble() ?? 0,
+            startFinishGapM: (rm['start_finish_gap_m'] as num?)?.toDouble() ?? 0,
             routePoints:
                 routeGeom != null ? parseGeoJsonLineString(routeGeom) : const <LatLngPoint>[],
             polygons: polyGeom != null
@@ -461,13 +462,52 @@ class SupabaseService {
     );
   }
 
-  Future<List<List<List<LatLngPoint>>>> fetchMyActiveTerritoryPolygons() async {
-    final user = currentUser;
-    if (!_initialized || user == null) {
-      return const <List<List<LatLngPoint>>>[];
+  Future<TournamentStandings> fetchTournamentStandings() async {
+    if (!_initialized) {
+      return const TournamentStandings(entries: <TournamentEntry>[]);
     }
-    final showcase = await fetchRiderShowcase(user.id);
-    return showcase?.activePolygons ?? const <List<List<LatLngPoint>>>[];
+    final raw = await _client.rpc<dynamic>('get_tournament_leaderboard');
+    if (raw is! Map) {
+      return const TournamentStandings(entries: <TournamentEntry>[]);
+    }
+    final map = Map<String, dynamic>.from(raw);
+    final rawSeason = map['season'];
+    final season = rawSeason is Map
+        ? TournamentSeason.fromJson(Map<String, dynamic>.from(rawSeason))
+        : null;
+    final rawEntries = map['entries'];
+    final entries = <TournamentEntry>[];
+    if (rawEntries is List) {
+      for (final item in rawEntries) {
+        if (item is Map) {
+          entries.add(TournamentEntry.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return TournamentStandings(season: season, entries: entries);
+  }
+
+  Future<AdminDashboardData?> fetchAdminDashboard() async {
+    if (!_initialized || currentUser == null) return null;
+    final raw = await _client.rpc<dynamic>('admin_get_dashboard');
+    if (raw is! Map) return null;
+    return AdminDashboardData.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  Future<void> adminModerateRide({
+    String? rideId,
+    required String action,
+  }) async {
+    if (!_initialized || currentUser == null) {
+      throw StateError('Требуется вход в аккаунт администратора.');
+    }
+    await _client.rpc<dynamic>(
+      'admin_moderate_ride',
+      params: <String, dynamic>{
+        'p_ride_id': rideId,
+        'p_action': action,
+      },
+    );
   }
 
   Future<List<RideRecord>> fetchMyRides() async {
