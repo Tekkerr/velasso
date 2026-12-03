@@ -250,6 +250,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
+    final isNarrow = MediaQuery.sizeOf(context).width < 520;
 
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[
@@ -289,7 +290,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         MapScalebar(
                           alignment: Alignment.topLeft,
                           padding: EdgeInsets.only(
-                            top: vm.isCloudConfigured ? 76 : 136,
+                            top: vm.isCloudConfigured
+                                ? (isNarrow ? 128 : 76)
+                                : (isNarrow ? 186 : 136),
                             left: 16,
                           ),
                           backgroundColor: c.surface.withValues(alpha: 0.90),

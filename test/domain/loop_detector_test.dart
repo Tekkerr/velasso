@@ -85,17 +85,32 @@ void main() {
       expect(captured.areaM2, greaterThan(100000));
     });
 
-    test('rejects loops larger than 50 km2 limit', () {
-      // ~10km x 10km = ~100 km2
-      const hugeLoop = <LatLngPoint>[
+    test('captures large cycling brevet loop without 50 km2 cap', () {
+      // ~13km x 13km (~170 km2) brevet loop
+      const brevetLoop = <LatLngPoint>[
         LatLngPoint(56.8000, 60.5000),
-        LatLngPoint(56.8900, 60.5000),
-        LatLngPoint(56.8900, 60.6650),
-        LatLngPoint(56.8000, 60.6650),
+        LatLngPoint(56.9170, 60.5000),
+        LatLngPoint(56.9170, 60.7130),
+        LatLngPoint(56.8000, 60.7130),
         LatLngPoint(56.8000, 60.5005),
       ];
 
-      final result = detectStreetLoop(hugeLoop);
+      final result = detectStreetLoop(brevetLoop);
+      expect(result, isA<LoopCaptured>());
+      expect((result as LoopCaptured).areaM2, greaterThan(100000000));
+    });
+
+    test('rejects impossible GPS-glitch loops larger than 10000 km2 limit', () {
+      // ~150km x 150km (~22,500 km2)
+      const glitchLoop = <LatLngPoint>[
+        LatLngPoint(56.0000, 59.0000),
+        LatLngPoint(57.3500, 59.0000),
+        LatLngPoint(57.3500, 61.4500),
+        LatLngPoint(56.0000, 61.4500),
+        LatLngPoint(56.0000, 59.0010),
+      ];
+
+      final result = detectStreetLoop(glitchLoop);
       expect(result, isA<LoopExceedsLimit>());
     });
 

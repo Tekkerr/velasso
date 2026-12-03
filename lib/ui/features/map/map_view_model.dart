@@ -216,7 +216,7 @@ class MapViewModel extends ChangeNotifier {
       LoopNotClosed(:final gapMeters) =>
         'Контур не замкнут (разрыв ${gapMeters.round()} м). Заезд сохранится без захвата территории.',
       LoopExceedsLimit(:final areaM2) =>
-        'Площадь петли ${(areaM2 / 1000000).toStringAsFixed(1)} км² превышает лимит 50 км².',
+        'Площадь петли ${(areaM2 / 1000000).toStringAsFixed(1)} км² превышает технический лимит.',
     };
   }
 }

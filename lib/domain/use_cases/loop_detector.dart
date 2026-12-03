@@ -5,7 +5,7 @@ import 'package:velasso/domain/models/track_point.dart';
 
 const double defaultMaxClosureGapMeters = 250.0;
 const double minLoopAreaM2 = 500.0;
-const double maxLoopAreaM2 = 50000000.0; // 50 km^2 per ride
+const double maxLoopAreaM2 = 10000000000.0; // 10,000 km^2 technical anti-GPS-glitch cap
 const double minLoopAverageWidthMeters = 12.0;
 const double _earthRadiusM = 6371000.0;
 const double _vertexSnapMeters = 1.0;
