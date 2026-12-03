@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre/maplibre.dart';
 import 'package:velasso/core/config/app_config.dart';
@@ -373,7 +374,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             isAuthenticated: vm.isAuthenticated,
                             onZoomToLoop: _focusPendingRide,
                             onCancel: vm.clearPendingImport,
-                            onSubmit: vm.submitPendingImport,
+                            onSubmit: vm.isAuthenticated
+                                ? vm.submitPendingImport
+                                : () => context.go('/profile'),
                           )
                         else
                           _ImportActionBar(

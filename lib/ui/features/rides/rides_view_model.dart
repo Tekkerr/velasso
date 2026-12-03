@@ -1,12 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 
 class RidesViewModel extends ChangeNotifier {
-  RidesViewModel({required VelassoRepository repository}) : _repo = repository;
+  RidesViewModel({required VelassoRepository repository}) : _repo = repository {
+    _authSub = _repo.authChanges.listen((_) {
+      loadRides();
+    });
+  }
 
   final VelassoRepository _repo;
+  StreamSubscription<dynamic>? _authSub;
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
 
   List<RideRecord> _rides = const <RideRecord>[];
   List<RideRecord> get rides => _rides;
@@ -34,7 +47,9 @@ class RidesViewModel extends ChangeNotifier {
         _rides = <RideRecord>[_demoRide()];
       }
       if (_rides.isNotEmpty) {
-        _selected ??= _rides.first;
+        if (_selected == null || !_rides.any((r) => r.id == _selected!.id)) {
+          _selected = _rides.first;
+        }
       } else {
         _selected = null;
       }

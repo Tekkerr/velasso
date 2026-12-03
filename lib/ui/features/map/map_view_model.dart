@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:velasso/core/config/app_config.dart';
@@ -6,9 +9,29 @@ import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 
 class MapViewModel extends ChangeNotifier {
-  MapViewModel({required VelassoRepository repository}) : _repo = repository;
+  MapViewModel({
+    required VelassoRepository repository,
+    this.onRideSubmitted,
+  }) : _repo = repository {
+    _authSub = _repo.authChanges.listen((_) {
+      notifyListeners();
+    });
+  }
 
   final VelassoRepository _repo;
+  final VoidCallback? onRideSubmitted;
+  StreamSubscription<dynamic>? _authSub;
+
+  double _lastMinLng = AppConfig.defaultLng - 0.35;
+  double _lastMinLat = AppConfig.defaultLat - 0.25;
+  double _lastMaxLng = AppConfig.defaultLng + 0.35;
+  double _lastMaxLat = AppConfig.defaultLat + 0.25;
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
 
   MapLayerMode _layerMode = MapLayerMode.players;
   MapLayerMode get layerMode => _layerMode;
@@ -43,21 +66,28 @@ class MapViewModel extends ChangeNotifier {
       );
 
   Future<void> loadTerritories({
-    double minLng = AppConfig.defaultLng - 0.35,
-    double minLat = AppConfig.defaultLat - 0.25,
-    double maxLng = AppConfig.defaultLng + 0.35,
-    double maxLat = AppConfig.defaultLat + 0.25,
+    double? minLng,
+    double? minLat,
+    double? maxLng,
+    double? maxLat,
   }) async {
+    if (minLng != null && minLat != null && maxLng != null && maxLat != null) {
+      _lastMinLng = minLng;
+      _lastMinLat = minLat;
+      _lastMaxLng = maxLng;
+      _lastMaxLat = maxLat;
+    }
+
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
       _territories = await _repo.fetchMapTerritories(
-        minLng: minLng,
-        minLat: minLat,
-        maxLng: maxLng,
-        maxLat: maxLat,
+        minLng: _lastMinLng,
+        minLat: _lastMinLat,
+        maxLng: _lastMaxLng,
+        maxLat: _lastMaxLat,
         mode: _layerMode,
       );
     } catch (e) {
@@ -148,7 +178,29 @@ class MapViewModel extends ChangeNotifier {
       final result = await _repo.submitParsedRide(pending);
       _lastSubmission = result;
       _pendingImport = null;
-      await loadTerritories();
+
+      if (pending.ride.points.isNotEmpty) {
+        var minLat = pending.ride.points.first.point.lat;
+        var maxLat = minLat;
+        var minLng = pending.ride.points.first.point.lng;
+        var maxLng = minLng;
+        for (final tp in pending.ride.points) {
+          minLat = math.min(minLat, tp.point.lat);
+          maxLat = math.max(maxLat, tp.point.lat);
+          minLng = math.min(minLng, tp.point.lng);
+          maxLng = math.max(maxLng, tp.point.lng);
+        }
+        await loadTerritories(
+          minLng: minLng - 0.08,
+          minLat: minLat - 0.06,
+          maxLng: maxLng + 0.08,
+          maxLat: maxLat + 0.06,
+        );
+      } else {
+        await loadTerritories();
+      }
+
+      onRideSubmitted?.call();
       return true;
     } catch (e) {
       _errorMessage = e.toString();
