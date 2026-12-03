@@ -28,9 +28,11 @@ GoRouter createVelassoRouter({
     routes: <RouteBase>[
       GoRoute(
         path: '/',
-        redirect: (_, state) => state.uri.queryParameters.containsKey('velasso_token_hash')
-            ? '/profile'
-            : '/map',
+        redirect: (_, state) =>
+            (state.uri.queryParameters.containsKey('velasso_token_hash') ||
+                    state.uri.queryParameters.containsKey('tg_state'))
+                ? '/profile'
+                : '/map',
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {

@@ -308,8 +308,7 @@ Deno.serve(async (req: Request) => {
           telegram_id: telegramId,
           telegram_username: telegramUsername,
         })
-        .eq("id", resolvedUserId)
-        .is("telegram_id", null);
+        .eq("id", resolvedUserId);
     }
 
     await admin
@@ -327,9 +326,9 @@ Deno.serve(async (req: Request) => {
     await sendTelegramMessage(
       botToken,
       chatId,
-      `Готово, ${displayName}! Вход в Velasso подтверждён, возвращайтесь во вкладку браузера или в приложение.`,
+      `Готово, ${displayName}! Вход в Velasso подтверждён, возвращайтесь во вкладку браузера или нажмите кнопку ниже.`,
       "Открыть Velasso",
-      `${WEB_APP_URL}profile`,
+      `${WEB_APP_URL}?tg_state=${encodeURIComponent(state)}`,
     );
 
     return json({ ok: true });

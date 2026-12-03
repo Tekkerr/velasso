@@ -119,10 +119,37 @@ void main() {
       );
       expect(ride.title, '20261124 На велосипеде');
       expect(ride.durationSec, 80);
-      expect(ride.avgCadence, 87);
+      expect(ride.avgCadence, isNull);
       expect(ride.maxSpeedKmh, closeTo(25.2, 0.2));
       expect(ride.elevationGainM, isNull);
       expect(ride.avgHr, isNull);
+    });
+
+    test('filters out unrealistic low cadence noise below 35 RPM in GPX', () {
+      const lowCadGpx = '''<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="GenericTracker"
+  xmlns="http://www.topografix.com/GPX/1/1"
+  xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+  <trk>
+    <name>Шум датчика</name>
+    <trkseg>
+      <trkpt lat="54.7107" lon="55.9926">
+        <time>2026-11-24T07:39:41Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:cad>17</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions>
+      </trkpt>
+      <trkpt lat="54.7145" lon="55.9926">
+        <time>2026-11-24T07:41:01Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:cad>18</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>''';
+
+      final ride = parseGpxBytes(
+        Uint8List.fromList(utf8.encode(lowCadGpx)),
+        fallbackTitle: 'Fallback',
+      );
+      expect(ride.avgCadence, isNull);
     });
   });
 }

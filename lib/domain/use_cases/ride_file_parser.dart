@@ -107,6 +107,12 @@ ParsedRide parseGpxBytes(Uint8List bytes, {required String fallbackTitle}) {
     throw RideParseException('Не удалось прочитать GPX: $e');
   }
 
+  final creator = (doc.rootElement.getAttribute('creator') ?? '').toLowerCase();
+  final isWristPedometerGpx = creator.contains('zepp') ||
+      creator.contains('amazfit') ||
+      creator.contains('mifit') ||
+      creator.contains('mi fitness');
+
   String? trackName;
   for (final trk in doc.findAllElements('trk')) {
     for (final child in trk.childElements) {
@@ -148,7 +154,8 @@ ParsedRide parseGpxBytes(Uint8List bytes, {required String fallbackTitle}) {
           final rawVal = ext.innerText.trim();
           if (extTag == 'hr') {
             hr = double.tryParse(rawVal)?.round();
-          } else if (extTag == 'cad' || extTag == 'cadence') {
+          } else if (!isWristPedometerGpx &&
+              (extTag == 'cad' || extTag == 'cadence')) {
             cad = double.tryParse(rawVal)?.round();
           } else if (extTag == 'power' || extTag == 'watts') {
             pwr = double.tryParse(rawVal)?.round();
@@ -325,6 +332,12 @@ ParsedRide _buildRideSummary({
           : computedDurationSec;
 
   final avgSpeedKmh = durationSec > 0 ? (distanceM / durationSec) * 3.6 : 0.0;
+  final rawAvgCadence = sessionAvgCadence ??
+      (cadenceCount > 0 ? (cadenceSum / cadenceCount).round() : null);
+  final validAvgCadence =
+      (rawAvgCadence != null && rawAvgCadence >= 35 && rawAvgCadence <= 180)
+          ? rawAvgCadence
+          : null;
 
   return ParsedRide(
     title: title,
@@ -342,8 +355,7 @@ ParsedRide _buildRideSummary({
     maxHr: sessionMaxHr ?? (maxHr > 0 ? maxHr : null),
     avgPowerW:
         sessionAvgPower ?? (powerCount > 0 ? (powerSum / powerCount).round() : null),
-    avgCadence: sessionAvgCadence ??
-        (cadenceCount > 0 ? (cadenceSum / cadenceCount).round() : null),
+    avgCadence: validAvgCadence,
     points: points,
     telemetrySamples: _downsample(rawSamples, _maxTelemetrySamples),
   );

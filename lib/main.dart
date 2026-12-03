@@ -54,15 +54,23 @@ class _VelassoAppState extends State<VelassoApp> {
     super.initState();
     _themeController = ThemeController();
     _recordViewModel = RecordViewModel(repository: widget.repository);
-    _ridesViewModel = RidesViewModel(repository: widget.repository);
     _profileViewModel = ProfileViewModel(repository: widget.repository);
-    _mapViewModel = MapViewModel(
+    late final MapViewModel mapVm;
+    _ridesViewModel = RidesViewModel(
+      repository: widget.repository,
+      onRideDeleted: () {
+        mapVm.loadTerritories();
+        _profileViewModel.loadAll();
+      },
+    );
+    mapVm = MapViewModel(
       repository: widget.repository,
       onRideSubmitted: () {
         _ridesViewModel.loadRides();
         _profileViewModel.loadAll();
       },
     );
+    _mapViewModel = mapVm;
     _router = createVelassoRouter(
       themeController: _themeController,
       mapViewModel: _mapViewModel,

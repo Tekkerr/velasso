@@ -121,12 +121,20 @@ class SupabaseService {
   Future<bool> handleIncomingAuthUri(Uri uri) async {
     if (!_initialized) return false;
     final tokenHash = uri.queryParameters['velasso_token_hash']?.trim();
-    if (tokenHash == null || tokenHash.isEmpty) return false;
-    await _client.auth.verifyOTP(
-      type: OtpType.magiclink,
-      tokenHash: tokenHash,
-    );
-    return true;
+    if (tokenHash != null && tokenHash.isNotEmpty) {
+      await _client.auth.verifyOTP(
+        type: OtpType.magiclink,
+        tokenHash: tokenHash,
+      );
+      return true;
+    }
+
+    final tgState = uri.queryParameters['tg_state']?.trim();
+    if (tgState != null && tgState.isNotEmpty) {
+      final status = await pollTelegramAuth(tgState);
+      return status == 'completed';
+    }
+    return false;
   }
 
   Future<SocialAuthStatus> fetchSocialAuthStatus() async {
@@ -237,7 +245,7 @@ class SupabaseService {
   }) async {
     if (!_initialized) return const <TerritoryFeature>[];
 
-    final raw = await _client.rpc(
+    final raw = await _client.rpc<dynamic>(
       'get_map_territories',
       params: <String, dynamic>{
         'min_lng': minLng,
@@ -297,7 +305,7 @@ class SupabaseService {
 
   Future<List<BattleEvent>> fetchRecentBattles({int limit = 15}) async {
     if (!_initialized) return const <BattleEvent>[];
-    final raw = await _client.rpc(
+    final raw = await _client.rpc<dynamic>(
       'get_recent_battles',
       params: <String, dynamic>{'p_limit': limit},
     );
@@ -333,7 +341,7 @@ class SupabaseService {
     final Map<String, dynamic>? polygonGeoJson =
         loopResult is LoopCaptured ? loopResult.toMultiPolygonGeoJson() : null;
 
-    final raw = await _client.rpc(
+    final raw = await _client.rpc<dynamic>(
       'submit_ride_and_claim_territory',
       params: <String, dynamic>{
         'p_title': ride.title,
@@ -394,6 +402,26 @@ class SupabaseService {
     return rows
         .map((row) => RideRecord.fromJson(Map<String, dynamic>.from(row)))
         .toList(growable: false);
+  }
+
+  Future<void> deleteRide(String rideId) async {
+    final user = currentUser;
+    if (!_initialized || user == null) {
+      throw StateError('Войдите в аккаунт, чтобы удалить заезд.');
+    }
+
+    final raw = await _client.rpc<dynamic>(
+      'remove_my_ride',
+      params: <String, dynamic>{'p_ride_id': rideId},
+    );
+    if (raw is Map) {
+      final storagePath = raw['storage_path'] as String?;
+      if (storagePath != null && storagePath.isNotEmpty) {
+        try {
+          await _client.storage.from('ride-files').remove(<String>[storagePath]);
+        } catch (_) {}
+      }
+    }
   }
 
   Future<RiderProfile?> fetchCurrentProfile() async {

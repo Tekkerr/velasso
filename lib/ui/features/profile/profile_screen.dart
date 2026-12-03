@@ -1,5 +1,7 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:velasso/core/utils/formatters.dart';
+import 'package:velasso/domain/models/territory_models.dart';
 import 'package:velasso/ui/core/velasso_theme.dart';
 import 'package:velasso/ui/features/profile/profile_view_model.dart';
 
@@ -34,6 +36,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Color _parseColor(String hex) {
     final clean = hex.replaceFirst('#', '');
     return Color(0xFF000000 | (int.tryParse(clean, radix: 16) ?? 0x059669));
+  }
+
+  Future<void> _copyInviteCode(BuildContext context, ClubSummary club) async {
+    await Clipboard.setData(ClipboardData(text: club.inviteCode));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Код клуба «${club.name}» скопирован: ${club.inviteCode}'),
+      ),
+    );
   }
 
   @override
@@ -311,6 +323,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _buildClubCard(ProfileViewModel vm, VelassoColors c) {
     final p = vm.profile!;
+    final myClub = vm.clubs.where((cl) => cl.id == p.clubId).firstOrNull;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -328,6 +341,44 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   : 'Создайте клуб или введите код приглашения от друга.',
               style: TextStyle(fontSize: 13, color: c.mutedInk),
             ),
+            if (myClub != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: c.emerald.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: c.emerald.withValues(alpha: 0.25)),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Ваш инвайт-код клуба',
+                            style: TextStyle(fontSize: 11, color: c.mutedInk),
+                          ),
+                          SelectableText(
+                            myClub.inviteCode,
+                            style: VelassoTheme.tabularMetricStyle.copyWith(
+                              fontSize: 15,
+                              color: c.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _copyInviteCode(context, myClub),
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('Копировать'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: <Widget>[
@@ -366,10 +417,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 6),
               ...vm.clubs.take(5).map(
                     (club) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        '${club.name} (код: ${club.inviteCode})',
-                        style: TextStyle(fontSize: 13, color: c.ink),
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              club.name,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: c.ink,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: c.canvas,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: c.border),
+                            ),
+                            child: SelectableText(
+                              club.inviteCode,
+                              style: VelassoTheme.tabularMetricStyle.copyWith(
+                                fontSize: 12,
+                                color: c.ink,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Скопировать код',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _copyInviteCode(context, club),
+                            icon: Icon(Icons.copy_rounded, size: 17, color: c.emerald),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -422,9 +504,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          r.displayName,
-                          style: TextStyle(fontWeight: FontWeight.w600, color: c.ink),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              r.displayName,
+                              style: TextStyle(fontWeight: FontWeight.w600, color: c.ink),
+                            ),
+                            Text(
+                              '@${r.username}',
+                              style: TextStyle(fontSize: 11, color: c.mutedInk),
+                            ),
+                          ],
                         ),
                       ),
                       Text(

@@ -152,7 +152,7 @@ class ProfileViewModel extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
 
-      await _launchUri(Uri.parse(init.botUrl));
+      await _launchExternalNewTab(Uri.parse(init.botUrl));
       _startTelegramPolling(init.state);
     } catch (e) {
       _errorMessage = '$e'.replaceFirst('Bad state: ', '');
@@ -164,7 +164,7 @@ class ProfileViewModel extends ChangeNotifier {
   Future<void> reopenTelegramBot() async {
     final url = _pendingTelegramBotUrl;
     if (url == null) return;
-    await _launchUri(Uri.parse(url));
+    await _launchExternalNewTab(Uri.parse(url));
   }
 
   void cancelTelegramLogin() {
@@ -252,6 +252,14 @@ class ProfileViewModel extends ChangeNotifier {
       uri,
       mode: LaunchMode.externalApplication,
       webOnlyWindowName: '_self',
+    );
+  }
+
+  Future<bool> _launchExternalNewTab(Uri uri) {
+    return launchUrl(
+      uri,
+      mode: LaunchMode.externalApplication,
+      webOnlyWindowName: '_blank',
     );
   }
 

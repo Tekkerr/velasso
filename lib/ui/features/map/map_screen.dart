@@ -260,17 +260,26 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       builder: (context, _) {
         final vm = widget.viewModel;
         final isDark = widget.themeController.isDark;
-        final styleUrl =
-            isDark ? AppConfig.darkMapStyleUrl : AppConfig.lightMapStyleUrl;
+        final activeStyle = vm.effectiveMapStyle(isDarkTheme: isDark);
+        final mapStyle = switch (activeStyle) {
+          VelassoMapStyle.cyclosm =>
+            const MapStyle.json(AppConfig.cyclOsmStyleJson),
+          VelassoMapStyle.liberty =>
+            const MapStyle.url(AppConfig.libertyMapStyleUrl),
+          VelassoMapStyle.dark => const MapStyle.url(AppConfig.darkMapStyleUrl),
+          VelassoMapStyle.atlas =>
+            const MapStyle.url(AppConfig.lightMapStyleUrl),
+        };
 
         return Stack(
           children: <Widget>[
             Positioned.fill(
               child: widget.enableNativeMap
                   ? MapLibreMap(
+                      key: ValueKey<VelassoMapStyle>(activeStyle),
                       paused: _isAppPaused,
                       options: MapOptions(
-                        style: MapStyle.url(styleUrl),
+                        style: mapStyle,
                         initCamera: const CameraUpdate.position(
                           center: Geographic(
                             lon: AppConfig.defaultLng,
@@ -291,29 +300,32 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           alignment: Alignment.topLeft,
                           padding: EdgeInsets.only(
                             top: vm.isCloudConfigured
-                                ? (isNarrow ? 128 : 76)
-                                : (isNarrow ? 186 : 136),
-                            left: 16,
+                                ? (isNarrow ? 114 : 76)
+                                : (isNarrow ? 172 : 136),
+                            left: isNarrow ? 12 : 16,
                           ),
                           backgroundColor: c.surface.withValues(alpha: 0.90),
                           lineColor: c.ink,
                           textStyle: TextStyle(
                             color: c.ink,
-                            fontSize: 12,
+                            fontSize: isNarrow ? 11 : 12,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         MapCompass(
                           alignment: Alignment.topRight,
-                          padding: const EdgeInsets.only(top: 76, right: 16),
-                          radius: 20,
+                          padding: EdgeInsets.only(
+                            top: isNarrow ? 68 : 76,
+                            right: isNarrow ? 12 : 16,
+                          ),
+                          radius: isNarrow ? 16 : 20,
                           backgroundColor: c.surface.withValues(alpha: 0.94),
                           borderColor: c.border,
                           needleColor: c.heartCoral,
                         ),
                         MapControlButtons(
                           alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 16),
+                          padding: EdgeInsets.only(right: isNarrow ? 12 : 16),
                           backgroundColor: c.surface,
                           iconColor: c.ink,
                           tracking: _hasUserLocation
@@ -333,21 +345,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     ),
             ),
 
-            // Top floating HUD: layer toggle + stats + refresh
+            // Top floating HUD: layer toggle + stats + map mode + refresh
             Positioned(
-              top: 16,
-              left: 16,
-              right: 16,
+              top: isNarrow ? 10 : 16,
+              left: isNarrow ? 12 : 16,
+              right: isNarrow ? 12 : 16,
               child: SafeArea(
                 bottom: false,
                 child: Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                  spacing: isNarrow ? 6 : 10,
+                  runSpacing: isNarrow ? 6 : 10,
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
                     _LayerSwitchPill(
                       mode: vm.layerMode,
+                      isCompact: isNarrow,
                       onChanged: vm.setLayerMode,
                     ),
                     Row(
@@ -355,11 +368,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       children: <Widget>[
                         _HudInfoBadge(
                           icon: Icons.layers_outlined,
+                          isCompact: isNarrow,
                           label: vm.isLoading
                               ? 'Обновление...'
                               : '${vm.territories.length} зон · ${formatArea(vm.visibleAreaM2)}',
                         ),
-                        const SizedBox(width: 8),
+                        SizedBox(width: isNarrow ? 6 : 8),
+                        _MapStyleMenuButton(
+                          activeStyle: activeStyle,
+                          isCompact: isNarrow,
+                          onSelected: vm.setMapStyle,
+                        ),
+                        SizedBox(width: isNarrow ? 6 : 8),
                         Material(
                           color: c.surface,
                           shape: RoundedRectangleBorder(
@@ -368,8 +388,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           ),
                           child: IconButton(
                             tooltip: 'Обновить карту',
+                            padding: EdgeInsets.all(isNarrow ? 6 : 8),
+                            constraints: isNarrow
+                                ? const BoxConstraints.tightFor(width: 38, height: 38)
+                                : const BoxConstraints.tightFor(width: 44, height: 44),
                             onPressed: vm.loadTerritories,
-                            icon: const Icon(Icons.refresh),
+                            icon: Icon(Icons.refresh, size: isNarrow ? 18 : 22),
                           ),
                         ),
                       ],
@@ -459,6 +483,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           )
                         else
                           _ImportActionBar(
+                            isCompact: isNarrow,
                             onPickFile: () async {
                               await vm.pickAndParseRideFile();
                               _focusPendingRide();
@@ -480,17 +505,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 class _LayerSwitchPill extends StatelessWidget {
   const _LayerSwitchPill({
     required this.mode,
+    required this.isCompact,
     required this.onChanged,
   });
 
   final MapLayerMode mode;
+  final bool isCompact;
   final ValueChanged<MapLayerMode> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
+    final textStyle = TextStyle(fontSize: isCompact ? 12 : 13, fontWeight: FontWeight.w600);
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: EdgeInsets.all(isCompact ? 3 : 4),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: BorderRadius.circular(14),
@@ -505,17 +533,22 @@ class _LayerSwitchPill extends StatelessWidget {
           foregroundColor: c.ink,
           side: BorderSide.none,
           visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 8 : 12,
+            vertical: isCompact ? 4 : 6,
+          ),
+          textStyle: textStyle,
         ),
-        segments: const <ButtonSegment<MapLayerMode>>[
+        segments: <ButtonSegment<MapLayerMode>>[
           ButtonSegment<MapLayerMode>(
             value: MapLayerMode.players,
-            label: Text('Игроки'),
-            icon: Icon(Icons.directions_bike, size: 16),
+            label: Text('Игроки', style: textStyle),
+            icon: Icon(Icons.directions_bike, size: isCompact ? 14 : 16),
           ),
           ButtonSegment<MapLayerMode>(
             value: MapLayerMode.clubs,
-            label: Text('Сообщества'),
-            icon: Icon(Icons.groups_outlined, size: 16),
+            label: Text('Сообщества', style: textStyle),
+            icon: Icon(Icons.groups_outlined, size: isCompact ? 14 : 16),
           ),
         ],
         selected: <MapLayerMode>{mode},
@@ -526,16 +559,24 @@ class _LayerSwitchPill extends StatelessWidget {
 }
 
 class _HudInfoBadge extends StatelessWidget {
-  const _HudInfoBadge({required this.icon, required this.label});
+  const _HudInfoBadge({
+    required this.icon,
+    required this.label,
+    required this.isCompact,
+  });
 
   final IconData icon;
   final String label;
+  final bool isCompact;
 
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompact ? 9 : 12,
+        vertical: isCompact ? 7 : 10,
+      ),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: BorderRadius.circular(12),
@@ -544,12 +585,12 @@ class _HudInfoBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Icon(icon, size: 16, color: c.emerald),
+          Icon(icon, size: isCompact ? 14 : 16, color: c.emerald),
           const SizedBox(width: 6),
           Text(
             label,
             style: VelassoTheme.tabularMetricStyle.copyWith(
-              fontSize: 13,
+              fontSize: isCompact ? 12 : 13,
               color: c.ink,
             ),
           ),
@@ -559,21 +600,112 @@ class _HudInfoBadge extends StatelessWidget {
   }
 }
 
+class _MapStyleMenuButton extends StatelessWidget {
+  const _MapStyleMenuButton({
+    required this.activeStyle,
+    required this.isCompact,
+    required this.onSelected,
+  });
+
+  final VelassoMapStyle activeStyle;
+  final bool isCompact;
+  final ValueChanged<VelassoMapStyle> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: c.border),
+      ),
+      child: PopupMenuButton<VelassoMapStyle>(
+        tooltip: 'Слой и тропинки карты',
+        initialValue: activeStyle,
+        onSelected: onSelected,
+        padding: EdgeInsets.all(isCompact ? 6 : 8),
+        constraints: isCompact
+            ? const BoxConstraints.tightFor(width: 38, height: 38)
+            : const BoxConstraints.tightFor(width: 44, height: 44),
+        icon: Icon(
+          Icons.map_outlined,
+          size: isCompact ? 18 : 22,
+          color: activeStyle == VelassoMapStyle.cyclosm ||
+                  activeStyle == VelassoMapStyle.liberty
+              ? c.emerald
+              : c.ink,
+        ),
+        itemBuilder: (context) => VelassoMapStyle.values
+            .map(
+              (style) => PopupMenuItem<VelassoMapStyle>(
+                value: style,
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      style == activeStyle
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                      size: 18,
+                      color: style == activeStyle ? c.emerald : c.mutedInk,
+                    ),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          style.label,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: c.ink,
+                          ),
+                        ),
+                        Text(
+                          style.subtitle,
+                          style: TextStyle(fontSize: 11, color: c.mutedInk),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            )
+            .toList(growable: false),
+      ),
+    );
+  }
+}
+
 class _ImportActionBar extends StatelessWidget {
-  const _ImportActionBar({required this.onPickFile});
+  const _ImportActionBar({
+    required this.onPickFile,
+    required this.isCompact,
+  });
 
   final VoidCallback onPickFile;
+  final bool isCompact;
 
   @override
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(10),
+        padding: EdgeInsets.all(isCompact ? 6 : 10),
         child: SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
+            style: isCompact
+                ? FilledButton.styleFrom(
+                    minimumSize: const Size(48, 42),
+                    textStyle: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  )
+                : null,
             onPressed: onPickFile,
-            icon: const Icon(Icons.upload_file),
+            icon: Icon(Icons.upload_file, size: isCompact ? 18 : 20),
             label: const Text('Импорт .FIT / .GPX'),
           ),
         ),

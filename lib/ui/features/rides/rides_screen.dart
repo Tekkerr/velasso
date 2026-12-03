@@ -25,6 +25,49 @@ class _RidesScreenState extends State<RidesScreen> {
     widget.viewModel.loadRides();
   }
 
+  Future<void> _confirmAndDeleteRide(
+    BuildContext context,
+    RideRecord ride, {
+    bool popOnSuccess = false,
+  }) async {
+    final c = context.velasso;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Удалить заезд?'),
+        content: Text(
+          'Заезд «${ride.title}» будет удалён из истории, а захваченная им территория и километраж пересчитаются.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: c.heartCoral,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final ok = await widget.viewModel.deleteRide(ride);
+    if (!context.mounted) return;
+    if (ok) {
+      if (popOnSuccess) {
+        Navigator.of(context).pop();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Заезд «${ride.title}» удалён')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
@@ -101,7 +144,11 @@ class _RidesScreenState extends State<RidesScreen> {
                     const VerticalDivider(width: 1),
                     Expanded(
                       child: vm.selected != null
-                          ? _RideDetailPane(ride: vm.selected!)
+                          ? _RideDetailPane(
+                              ride: vm.selected!,
+                              onDeleteRide: (ride) =>
+                                  _confirmAndDeleteRide(context, ride),
+                            )
                           : const SizedBox.shrink(),
                     ),
                   ],
@@ -115,9 +162,16 @@ class _RidesScreenState extends State<RidesScreen> {
                   vm.selectRide(ride);
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => Scaffold(
+                      builder: (routeContext) => Scaffold(
                         appBar: AppBar(title: Text(ride.title)),
-                        body: _RideDetailPane(ride: ride),
+                        body: _RideDetailPane(
+                          ride: ride,
+                          onDeleteRide: (r) => _confirmAndDeleteRide(
+                            routeContext,
+                            r,
+                            popOnSuccess: true,
+                          ),
+                        ),
                       ),
                     ),
                   );
@@ -227,9 +281,13 @@ class _RidesList extends StatelessWidget {
 }
 
 class _RideDetailPane extends StatelessWidget {
-  const _RideDetailPane({required this.ride});
+  const _RideDetailPane({
+    required this.ride,
+    required this.onDeleteRide,
+  });
 
   final RideRecord ride;
+  final ValueChanged<RideRecord> onDeleteRide;
 
   String _formatRideDate(DateTime dt) {
     final local = dt.toLocal();
@@ -365,6 +423,13 @@ class _RideDetailPane extends StatelessWidget {
                               color: c.emerald,
                             ),
                           ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: 'Удалить заезд',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => onDeleteRide(ride),
+                          icon: Icon(Icons.delete_outline, color: c.heartCoral),
                         ),
                       ],
                     ),

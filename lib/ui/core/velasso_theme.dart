@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 class ThemeController extends ChangeNotifier {
-  ThemeMode _mode = ThemeMode.dark;
+  ThemeMode _mode = ThemeMode.light;
 
   ThemeMode get mode => _mode;
   bool get isDark => _mode == ThemeMode.dark;
@@ -136,6 +136,8 @@ class VelassoTheme {
       scaffoldBackgroundColor: c.canvas,
       extensions: <ThemeExtension<dynamic>>[c],
       appBarTheme: AppBarTheme(
+        toolbarHeight: 56,
+        actionsPadding: const EdgeInsets.only(right: 8),
         backgroundColor: c.surface,
         foregroundColor: c.ink,
         elevation: 0,

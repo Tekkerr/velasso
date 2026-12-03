@@ -5,13 +5,17 @@ import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 
 class RidesViewModel extends ChangeNotifier {
-  RidesViewModel({required VelassoRepository repository}) : _repo = repository {
+  RidesViewModel({
+    required VelassoRepository repository,
+    this.onRideDeleted,
+  }) : _repo = repository {
     _authSub = _repo.authChanges.listen((_) {
       loadRides();
     });
   }
 
   final VelassoRepository _repo;
+  final VoidCallback? onRideDeleted;
   StreamSubscription<dynamic>? _authSub;
 
   @override
@@ -63,5 +67,27 @@ class RidesViewModel extends ChangeNotifier {
   void selectRide(RideRecord ride) {
     _selected = ride;
     notifyListeners();
+  }
+
+  Future<bool> deleteRide(RideRecord ride) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      await _repo.deleteRide(ride.id);
+      _rides = _rides.where((r) => r.id != ride.id).toList(growable: false);
+      if (_selected?.id == ride.id) {
+        _selected = _rides.isNotEmpty ? _rides.first : null;
+      }
+      onRideDeleted?.call();
+      return true;
+    } catch (e) {
+      _errorMessage = 'Не удалось удалить заезд: $e';
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
   }
 }

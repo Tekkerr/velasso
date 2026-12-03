@@ -1,3 +1,14 @@
+enum VelassoMapStyle {
+  atlas('Схема (Атлас)', 'Контрастные кварталы'),
+  liberty('Улицы и парки (OSM)', 'Детали и тропы как в Maps.me'),
+  cyclosm('Велотропы (CyclOSM)', 'Тропинки, грунты и велодорожки'),
+  dark('Ночная', 'Для вечерних заездов');
+
+  const VelassoMapStyle(this.label, this.subtitle);
+  final String label;
+  final String subtitle;
+}
+
 class AppConfig {
   const AppConfig._();
 
@@ -25,8 +36,38 @@ class AppConfig {
 
   static const String lightMapStyleUrl =
       'https://tiles.openfreemap.org/styles/positron';
+  static const String libertyMapStyleUrl =
+      'https://tiles.openfreemap.org/styles/liberty';
   static const String darkMapStyleUrl =
       'https://tiles.openfreemap.org/styles/dark';
+
+  static const String cyclOsmStyleJson = '''
+{
+  "version": 8,
+  "sources": {
+    "cyclosm": {
+      "type": "raster",
+      "tiles": [
+        "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
+        "https://b.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
+        "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 19,
+      "attribution": "© OpenStreetMap contributors, CyclOSM"
+    }
+  },
+  "layers": [
+    {
+      "id": "cyclosm-tiles",
+      "type": "raster",
+      "source": "cyclosm",
+      "minzoom": 0,
+      "maxzoom": 20
+    }
+  ]
+}
+''';
 
   // Neutral overview center before GPS fix
   static const double defaultLat = 55.7558;

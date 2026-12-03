@@ -39,8 +39,12 @@ class VelassoAppShell extends StatelessWidget {
                   ),
                   child: Column(
                     children: <Widget>[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 18, 12, 14),
+                      Container(
+                        height: 56,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          border: Border(bottom: BorderSide(color: c.border)),
+                        ),
                         child: Row(
                           children: <Widget>[
                             const Expanded(child: VelassoWordmark(compact: true)),
@@ -48,7 +52,6 @@ class VelassoAppShell extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const Divider(height: 1),
                       Expanded(
                         child: NavigationRail(
                           extended: true,
@@ -97,39 +100,56 @@ class VelassoAppShell extends StatelessWidget {
 
         return Scaffold(
           appBar: AppBar(
+            toolbarHeight: 50,
+            actionsPadding: const EdgeInsets.only(right: 6),
             title: const VelassoWordmark(compact: true),
             actions: <Widget>[
               ThemeModeToggleButton(controller: themeController),
             ],
           ),
           body: navigationShell,
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: navigationShell.currentIndex,
-            backgroundColor: c.surface,
-            indicatorColor: c.emerald.withValues(alpha: 0.16),
-            onDestinationSelected: _goBranch,
-            destinations: const <NavigationDestination>[
-              NavigationDestination(
-                icon: Icon(Icons.map_outlined),
-                selectedIcon: Icon(Icons.map),
-                label: 'Карта',
+          bottomNavigationBar: NavigationBarTheme(
+            data: NavigationBarThemeData(
+              height: 60,
+              iconTheme: const WidgetStatePropertyAll<IconThemeData>(
+                IconThemeData(size: 20),
               ),
-              NavigationDestination(
-                icon: Icon(Icons.radio_button_checked),
-                selectedIcon: Icon(Icons.directions_bike),
-                label: 'Запись',
+              labelTextStyle: WidgetStatePropertyAll<TextStyle>(
+                TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: c.ink,
+                ),
               ),
-              NavigationDestination(
-                icon: Icon(Icons.show_chart),
-                selectedIcon: Icon(Icons.analytics),
-                label: 'Заезды',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.groups_outlined),
-                selectedIcon: Icon(Icons.groups),
-                label: 'Профиль',
-              ),
-            ],
+            ),
+            child: NavigationBar(
+              selectedIndex: navigationShell.currentIndex,
+              backgroundColor: c.surface,
+              indicatorColor: c.emerald.withValues(alpha: 0.16),
+              onDestinationSelected: _goBranch,
+              destinations: const <NavigationDestination>[
+                NavigationDestination(
+                  icon: Icon(Icons.map_outlined),
+                  selectedIcon: Icon(Icons.map),
+                  label: 'Карта',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.radio_button_checked),
+                  selectedIcon: Icon(Icons.directions_bike),
+                  label: 'Запись',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.show_chart),
+                  selectedIcon: Icon(Icons.analytics),
+                  label: 'Заезды',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.groups_outlined),
+                  selectedIcon: Icon(Icons.groups),
+                  label: 'Профиль',
+                ),
+              ],
+            ),
           ),
         );
       },

@@ -36,6 +36,17 @@ class MapViewModel extends ChangeNotifier {
   MapLayerMode _layerMode = MapLayerMode.players;
   MapLayerMode get layerMode => _layerMode;
 
+  VelassoMapStyle? _mapStyleOverride;
+  VelassoMapStyle effectiveMapStyle({required bool isDarkTheme}) =>
+      _mapStyleOverride ??
+      (isDarkTheme ? VelassoMapStyle.dark : VelassoMapStyle.atlas);
+
+  void setMapStyle(VelassoMapStyle style) {
+    if (_mapStyleOverride == style) return;
+    _mapStyleOverride = style;
+    notifyListeners();
+  }
+
   List<TerritoryFeature> _territories = const <TerritoryFeature>[];
   List<TerritoryFeature> get territories => _territories;
 

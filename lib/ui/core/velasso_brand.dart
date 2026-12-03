@@ -10,20 +10,22 @@ class VelassoWordmark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
+    final isNarrow = MediaQuery.sizeOf(context).width < 520;
+    final iconSize = compact ? (isNarrow ? 22.0 : 28.0) : 34.0;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         SvgPicture.asset(
           'assets/branding/velasso_mark.svg',
-          width: compact ? 28 : 34,
-          height: compact ? 28 : 34,
+          width: iconSize,
+          height: iconSize,
         ),
-        const SizedBox(width: 10),
+        SizedBox(width: isNarrow && compact ? 8 : 10),
         Text(
           'VELASSO',
           style: TextStyle(
             color: c.ink,
-            fontSize: compact ? 18 : 20,
+            fontSize: compact ? (isNarrow ? 16 : 18) : 20,
             fontWeight: FontWeight.w900,
             letterSpacing: 1.2,
           ),
@@ -40,6 +42,7 @@ class ThemeModeToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isNarrow = MediaQuery.sizeOf(context).width < 520;
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
@@ -47,7 +50,10 @@ class ThemeModeToggleButton extends StatelessWidget {
         return IconButton(
           tooltip: isDark ? 'Включить светлую тему' : 'Включить ночную тему',
           onPressed: controller.toggle,
-          icon: Icon(isDark ? Icons.wb_sunny_outlined : Icons.nightlight_round),
+          icon: Icon(
+            isDark ? Icons.wb_sunny_outlined : Icons.nightlight_round,
+            size: isNarrow ? 20 : 24,
+          ),
         );
       },
     );
