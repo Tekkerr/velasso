@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:clipper2/clipper2.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/track_point.dart';
 
@@ -8,7 +9,8 @@ const double minLoopAreaM2 = 500.0;
 const double maxLoopAreaM2 = 10000000000.0; // 10,000 km^2 technical anti-GPS-glitch cap
 const double minLoopAverageWidthMeters = 12.0;
 const double _earthRadiusM = 6371000.0;
-const double _vertexSnapMeters = 1.0;
+const double _clipperScale = 100.0; // 1 cm integer precision, safe for JS 53-bit ints
+const double _corridorBufferMeters = 6.2; // 12.4m total width merges <12m out-and-back strips
 
 double _degToRad(double deg) => deg * math.pi / 180.0;
 
@@ -54,7 +56,7 @@ double sphericalPolygonAreaM2(List<LatLngPoint> ring) {
     sum += x1 * y2 - x2 * y1;
   }
 
-  return (sum.abs()) / 2.0;
+  return sum.abs() / 2.0;
 }
 
 /// Simplifies a polyline while preserving key street corners.
@@ -106,25 +108,23 @@ double _perpendicularDistanceMeters(
   final px = (p.lng - a.lng) * metersPerDegLng;
   final py = (p.lat - a.lat) * metersPerDegLat;
 
-  final dx = bx;
-  final dy = by;
-  final lenSq = dx * dx + dy * dy;
+  final lenSq = bx * bx + by * by;
   if (lenSq == 0) {
     return math.sqrt(px * px + py * py);
   }
-  final t = ((px * dx + py * dy) / lenSq).clamp(0.0, 1.0);
-  final projX = t * dx;
-  final projY = t * dy;
-  final rx = px - projX;
-  final ry = py - projY;
+  final t = ((px * bx + py * by) / lenSq).clamp(0.0, 1.0);
+  final rx = px - t * bx;
+  final ry = py - t * by;
   return math.sqrt(rx * rx + ry * ry);
 }
 
-/// Detects closed street loops from a cycling GPS polyline using planar graph
-/// face extraction so every returned polygon ring is strictly simple (non-self-intersecting).
+/// Detects closed street loops from a cycling GPS polyline using Clipper2
+/// morphological buffering (`ClipperOffset` + `PolyTree64`) and Paper.io base annexing.
 LoopCaptureResult detectStreetLoop(
   List<LatLngPoint> rawPoints, {
   double maxClosureGapMeters = defaultMaxClosureGapMeters,
+  List<List<List<LatLngPoint>>> baseTerritoryPolygons =
+      const <List<List<LatLngPoint>>>[],
 }) {
   final deduped = _deduplicateAdjacent(rawPoints);
   if (deduped.length < 3) {
@@ -140,11 +140,12 @@ LoopCaptureResult detectStreetLoop(
   }
 
   final gap = haversineDistanceMeters(simplified.first, simplified.last);
-  final closedByProximity = gap <= maxClosureGapMeters;
+  final proj = _PlanarProjection(simplified);
 
-  if (closedByProximity) {
-    final faces = _extractSimplePlanarFaces(
+  if (gap <= maxClosureGapMeters) {
+    final faces = _extractLoopsWithClipper(
       simplified,
+      proj: proj,
       closeStartFinish: true,
     );
     if (faces.isEmpty) {
@@ -161,14 +162,36 @@ LoopCaptureResult detectStreetLoop(
     );
   }
 
-  final lassoFaces = _extractSimplePlanarFaces(
+  final lassoFaces = _extractLoopsWithClipper(
     simplified,
+    proj: proj,
     closeStartFinish: false,
   );
   final lassoAreaM2 = _sumRingAreas(lassoFaces);
 
-  final chordFaces = _extractSimplePlanarFaces(
+  if (baseTerritoryPolygons.isNotEmpty) {
+    final paperIoFaces = _extractPaperIoBaseAnnex(
+      simplified,
+      proj: proj,
+      basePolygons: baseTerritoryPolygons,
+      maxGapMeters: maxClosureGapMeters,
+    );
+    final paperIoAreaM2 = _sumRingAreas(paperIoFaces);
+    if (paperIoFaces.isNotEmpty && paperIoAreaM2 > lassoAreaM2 + minLoopAreaM2) {
+      if (paperIoAreaM2 > maxLoopAreaM2) {
+        return LoopExceedsLimit(areaM2: paperIoAreaM2, maxAreaM2: maxLoopAreaM2);
+      }
+      return LoopCaptured(
+        polygons: paperIoFaces,
+        areaM2: paperIoAreaM2,
+        reason: LoopClosureReason.paperIoBaseAnnex,
+      );
+    }
+  }
+
+  final chordFaces = _extractLoopsWithClipper(
     simplified,
+    proj: proj,
     closeStartFinish: true,
   );
   final chordAreaM2 = _sumRingAreas(chordFaces);
@@ -202,14 +225,6 @@ LoopCaptureResult detectStreetLoop(
   return LoopNotClosed(gapMeters: gap);
 }
 
-double _sumRingAreas(List<List<LatLngPoint>> faces) {
-  var total = 0.0;
-  for (final ring in faces) {
-    total += sphericalPolygonAreaM2(ring);
-  }
-  return total;
-}
-
 /// Checks whether a polygon ring has any non-adjacent segment intersections or
 /// touching points that would break WebGL/MapLibre earcut triangulation.
 bool hasSelfIntersections(List<LatLngPoint> ring) {
@@ -238,6 +253,14 @@ bool hasSelfIntersections(List<LatLngPoint> ring) {
   return false;
 }
 
+double _sumRingAreas(List<List<LatLngPoint>> faces) {
+  var total = 0.0;
+  for (final ring in faces) {
+    total += sphericalPolygonAreaM2(ring);
+  }
+  return total;
+}
+
 List<LatLngPoint> _deduplicateAdjacent(List<LatLngPoint> points) {
   if (points.isEmpty) return const <LatLngPoint>[];
   final out = <LatLngPoint>[points.first];
@@ -247,6 +270,257 @@ List<LatLngPoint> _deduplicateAdjacent(List<LatLngPoint> points) {
     }
   }
   return out;
+}
+
+List<List<LatLngPoint>> _extractLoopsWithClipper(
+  List<LatLngPoint> points, {
+  required _PlanarProjection proj,
+  required bool closeStartFinish,
+}) {
+  final routePath = points.map(proj.toPoint64).toList(growable: false);
+  final offset = ClipperOffset(miterLimit: 2.5, arcTolerance: 1.5 * _clipperScale);
+  offset.addPath(
+    routePath,
+    joinType: JoinType.miter,
+    endType: closeStartFinish ? EndType.joined : EndType.round,
+  );
+  final tree = offset.executeTree(delta: _corridorBufferMeters * _clipperScale);
+
+  final holes = <Path64>[];
+  _collectTreeHoles(tree, holes);
+  if (holes.isEmpty) return const <List<LatLngPoint>>[];
+
+  final result = <List<LatLngPoint>>[];
+  for (final hole in holes) {
+    final positiveHole = hole.isPositive ? hole : hole.reversedPath;
+    final restoredPaths = Clipper.inflatePaths(
+      paths: <Path64>[positiveHole],
+      delta: _corridorBufferMeters * _clipperScale,
+      joinType: JoinType.miter,
+      endType: EndType.polygon,
+      miterLimit: 2.5,
+      arcTolerance: 1.5 * _clipperScale,
+    );
+    for (final path in restoredPaths) {
+      final ring = _validatedPathToLatLngRing(path, proj);
+      if (ring != null) {
+        result.add(ring);
+      }
+    }
+  }
+  return result;
+}
+
+/// Implements Paper.io base-annex capture: if a ride starts/ends on or within
+/// [maxGapMeters] of the rider's existing territory, the pocket enclosed
+/// between the GPS trace and the base perimeter is annexed.
+List<List<LatLngPoint>> _extractPaperIoBaseAnnex(
+  List<LatLngPoint> points, {
+  required _PlanarProjection proj,
+  required List<List<List<LatLngPoint>>> basePolygons,
+  required double maxGapMeters,
+}) {
+  final basePaths = <Path64>[];
+  for (final poly in basePolygons) {
+    for (var i = 0; i < poly.length; i++) {
+      final ring = poly[i];
+      if (ring.length < 3) continue;
+      final path = ring.map(proj.toPoint64).toList(growable: false);
+      // Outer rings must be positive, holes negative for FillRule.nonZero
+      final isOuter = i == 0;
+      if (isOuter) {
+        basePaths.add(path.isPositive ? path : path.reversedPath);
+      } else {
+        basePaths.add(path.isPositive ? path.reversedPath : path);
+      }
+    }
+  }
+  if (basePaths.isEmpty) return const <List<LatLngPoint>>[];
+
+  final bridgedPoints = List<LatLngPoint>.from(points);
+  final firstPt = proj.toXy(bridgedPoints.first);
+  final lastPt = proj.toXy(bridgedPoints.last);
+
+  final startAnchor = _nearestPointOnBase(firstPt, basePaths, maxGapMeters);
+  if (startAnchor != null && startAnchor.distMeters > 0.5) {
+    bridgedPoints.insert(0, proj.toLatLng(startAnchor.x, startAnchor.y));
+  }
+  final endAnchor = _nearestPointOnBase(lastPt, basePaths, maxGapMeters);
+  if (endAnchor != null && endAnchor.distMeters > 0.5) {
+    bridgedPoints.add(proj.toLatLng(endAnchor.x, endAnchor.y));
+  }
+
+  final routePath = bridgedPoints.map(proj.toPoint64).toList(growable: false);
+  final routeBuffer = Clipper.inflatePaths(
+    paths: <Path64>[routePath],
+    delta: _corridorBufferMeters * _clipperScale,
+    joinType: JoinType.round,
+    endType: EndType.round,
+    arcTolerance: 1.5 * _clipperScale,
+  );
+  if (routeBuffer.isEmpty) return const <List<LatLngPoint>>[];
+
+  final routeTouchMask = Clipper.inflatePaths(
+    paths: routeBuffer,
+    delta: 2.0 * _clipperScale,
+    joinType: JoinType.round,
+    endType: EndType.polygon,
+    arcTolerance: 2.0 * _clipperScale,
+  );
+
+  final unionTree = Clipper.booleanOpPolyTree(
+    clipType: ClipType.union,
+    subject: basePaths,
+    clip: routeBuffer,
+    fillRule: FillRule.nonZero,
+  );
+
+  final holes = <Path64>[];
+  _collectTreeHoles(unionTree, holes);
+  if (holes.isEmpty) return const <List<LatLngPoint>>[];
+
+  final erodedBase = Clipper.inflatePaths(
+    paths: basePaths,
+    delta: -0.5 * _clipperScale,
+    joinType: JoinType.miter,
+    endType: EndType.polygon,
+  );
+
+  final annexedRings = <List<LatLngPoint>>[];
+  for (final hole in holes) {
+    final positiveHole = hole.isPositive ? hole : hole.reversedPath;
+    if (positiveHole.area.abs() / (_clipperScale * _clipperScale) < minLoopAreaM2) {
+      continue;
+    }
+
+    final restored = Clipper.inflatePaths(
+      paths: <Path64>[positiveHole],
+      delta: (_corridorBufferMeters + 0.4) * _clipperScale,
+      joinType: JoinType.round,
+      endType: EndType.polygon,
+      arcTolerance: 1.5 * _clipperScale,
+    );
+    if (restored.isEmpty) continue;
+
+    final touchesNewRoute = Clipper.intersect(
+      subject: restored,
+      clip: routeTouchMask,
+      fillRule: FillRule.nonZero,
+    );
+    if (touchesNewRoute.isEmpty) continue;
+
+    final candidates = erodedBase.isNotEmpty
+        ? Clipper.difference(
+            subject: restored,
+            clip: erodedBase,
+            fillRule: FillRule.nonZero,
+          )
+        : restored;
+
+    for (final candidate in candidates) {
+      final ring = _validatedPathToLatLngRing(candidate, proj);
+      if (ring != null) {
+        annexedRings.add(ring);
+      }
+    }
+  }
+
+  return annexedRings;
+}
+
+void _collectTreeHoles(PolyPath64 node, List<Path64> out) {
+  for (final child in node.children) {
+    if (child.isHole && child.polygon != null && child.polygon!.length >= 3) {
+      out.add(child.polygon!);
+    }
+    _collectTreeHoles(child, out);
+  }
+}
+
+List<LatLngPoint>? _validatedPathToLatLngRing(
+  Path64 path,
+  _PlanarProjection proj,
+) {
+  if (path.length < 3) return null;
+  final rawArea = path.area.abs() / (_clipperScale * _clipperScale);
+  if (rawArea < minLoopAreaM2) return null;
+
+  final rawPoints = path.map(proj.fromPoint64).toList(growable: false);
+  for (final tol in const <double>[2.5, 0.8, 0.0]) {
+    final candidate = tol > 0 && rawPoints.length > 16
+        ? simplifyDouglasPeucker(rawPoints, toleranceMeters: tol)
+        : List<LatLngPoint>.from(rawPoints);
+    if (candidate.length < 3) continue;
+
+    final ring = List<LatLngPoint>.from(candidate);
+    if (ring.first != ring.last) {
+      ring.add(ring.first);
+    }
+    if (ring.length < 4) continue;
+
+    final area = sphericalPolygonAreaM2(ring);
+    if (area < minLoopAreaM2) continue;
+
+    final perim = _ringPerimeterMeters(ring);
+    final avgWidth = perim > 0 ? (2.0 * area / perim) : 0.0;
+    if (avgWidth < minLoopAverageWidthMeters) continue;
+
+    if (!hasSelfIntersections(ring)) {
+      return ring;
+    }
+  }
+  return null;
+}
+
+double _ringPerimeterMeters(List<LatLngPoint> ring) {
+  var total = 0.0;
+  for (var i = 0; i < ring.length - 1; i++) {
+    total += haversineDistanceMeters(ring[i], ring[i + 1]);
+  }
+  return total;
+}
+
+({double x, double y, double distMeters})? _nearestPointOnBase(
+  _Xy pt,
+  Paths64 basePaths,
+  double maxDistMeters,
+) {
+  var bestDistSq = maxDistMeters * maxDistMeters;
+  var found = false;
+  var bestX = 0.0;
+  var bestY = 0.0;
+
+  for (final path in basePaths) {
+    final n = path.length;
+    if (n < 2) continue;
+    for (var i = 0; i < n; i++) {
+      final a = path[i];
+      final b = path[(i + 1) % n];
+      final ax = a.x / _clipperScale;
+      final ay = a.y / _clipperScale;
+      final bx = b.x / _clipperScale;
+      final by = b.y / _clipperScale;
+
+      final dx = bx - ax;
+      final dy = by - ay;
+      final lenSq = dx * dx + dy * dy;
+      final t = lenSq > 0
+          ? (((pt.x - ax) * dx + (pt.y - ay) * dy) / lenSq).clamp(0.0, 1.0)
+          : 0.0;
+      final px = ax + t * dx;
+      final py = ay + t * dy;
+      final dSq = (pt.x - px) * (pt.x - px) + (pt.y - py) * (pt.y - py);
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        bestX = px;
+        bestY = py;
+        found = true;
+      }
+    }
+  }
+
+  if (!found) return null;
+  return (x: bestX, y: bestY, distMeters: math.sqrt(bestDistSq));
 }
 
 class _Xy {
@@ -289,401 +563,20 @@ class _PlanarProjection {
         (p.lat - originLat) * metersPerDegLat,
       );
 
+  Point64 toPoint64(LatLngPoint p) => Point64(
+        ((p.lng - originLng) * metersPerDegLng * _clipperScale).round(),
+        ((p.lat - originLat) * metersPerDegLat * _clipperScale).round(),
+      );
+
+  LatLngPoint fromPoint64(Point64 pt) => toLatLng(
+        pt.x / _clipperScale,
+        pt.y / _clipperScale,
+      );
+
   LatLngPoint toLatLng(double x, double y) => LatLngPoint(
         originLat + y / metersPerDegLat,
         originLng + x / metersPerDegLng,
       );
-}
-
-class _GraphVertex {
-  _GraphVertex({
-    required this.x,
-    required this.y,
-    required this.point,
-    required this.minOrigIndex,
-  });
-
-  final double x;
-  final double y;
-  LatLngPoint point;
-  int minOrigIndex;
-}
-
-class _PlanarSegment {
-  const _PlanarSegment({
-    required this.start,
-    required this.end,
-    required this.startOrigIndex,
-    required this.endOrigIndex,
-    required this.startPoint,
-    required this.endPoint,
-    required this.minX,
-    required this.maxX,
-    required this.minY,
-    required this.maxY,
-  });
-
-  final _Xy start;
-  final _Xy end;
-  final int startOrigIndex;
-  final int endOrigIndex;
-  final LatLngPoint startPoint;
-  final LatLngPoint endPoint;
-  final double minX;
-  final double maxX;
-  final double minY;
-  final double maxY;
-}
-
-List<List<LatLngPoint>> _extractSimplePlanarFaces(
-  List<LatLngPoint> points, {
-  required bool closeStartFinish,
-}) {
-  final n = points.length;
-  final proj = _PlanarProjection(points);
-  final xyPts = points.map(proj.toXy).toList(growable: false);
-
-  final segments = <_PlanarSegment>[];
-  for (var i = 0; i < n - 1; i++) {
-    final s = xyPts[i];
-    final e = xyPts[i + 1];
-    segments.add(
-      _PlanarSegment(
-        start: s,
-        end: e,
-        startOrigIndex: i,
-        endOrigIndex: i + 1,
-        startPoint: points[i],
-        endPoint: points[i + 1],
-        minX: math.min(s.x, e.x),
-        maxX: math.max(s.x, e.x),
-        minY: math.min(s.y, e.y),
-        maxY: math.max(s.y, e.y),
-      ),
-    );
-  }
-  if (closeStartFinish && haversineDistanceMeters(points.first, points.last) > 0.5) {
-    final s = xyPts.last;
-    final e = xyPts.first;
-    segments.add(
-      _PlanarSegment(
-        start: s,
-        end: e,
-        startOrigIndex: n - 1,
-        endOrigIndex: 0,
-        startPoint: points.last,
-        endPoint: points.first,
-        minX: math.min(s.x, e.x),
-        maxX: math.max(s.x, e.x),
-        minY: math.min(s.y, e.y),
-        maxY: math.max(s.y, e.y),
-      ),
-    );
-  }
-
-  final segCount = segments.length;
-  if (segCount < 3) return const <List<LatLngPoint>>[];
-
-  final splits = List<List<double>>.generate(segCount, (_) => <double>[0.0, 1.0]);
-
-  for (var i = 0; i < segCount; i++) {
-    final si = segments[i];
-    for (var j = i + 1; j < segCount; j++) {
-      final adjacent = (j == i + 1) || (closeStartFinish && i == 0 && j == segCount - 1);
-      if (adjacent) continue;
-
-      final sj = segments[j];
-      if (si.maxX + _vertexSnapMeters < sj.minX ||
-          sj.maxX + _vertexSnapMeters < si.minX ||
-          si.maxY + _vertexSnapMeters < sj.minY ||
-          sj.maxY + _vertexSnapMeters < si.minY) {
-        continue;
-      }
-
-      final dx1 = si.end.x - si.start.x;
-      final dy1 = si.end.y - si.start.y;
-      final dx2 = sj.end.x - sj.start.x;
-      final dy2 = sj.end.y - sj.start.y;
-      final denom = dx1 * dy2 - dy1 * dx2;
-
-      if (denom.abs() > 1e-9) {
-        final t = ((sj.start.x - si.start.x) * dy2 - (sj.start.y - si.start.y) * dx2) / denom;
-        final u = ((sj.start.x - si.start.x) * dy1 - (sj.start.y - si.start.y) * dx1) / denom;
-        if (t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0) {
-          splits[i].add(t);
-          splits[j].add(u);
-          continue;
-        }
-      }
-
-      // Handle T-junctions and collinear overlaps (such as figure-eight tracks).
-      _addPointProjectionSplit(sj.start, si, splits[i]);
-      _addPointProjectionSplit(sj.end, si, splits[i]);
-      _addPointProjectionSplit(si.start, sj, splits[j]);
-      _addPointProjectionSplit(si.end, sj, splits[j]);
-    }
-  }
-
-  final vertices = <_GraphVertex>[];
-  int snapVertex(double x, double y, {LatLngPoint? origPoint, int? origIndex}) {
-    var bestIdx = -1;
-    var bestDistSq = _vertexSnapMeters * _vertexSnapMeters;
-    for (var k = 0; k < vertices.length; k++) {
-      final v = vertices[k];
-      final dx = v.x - x;
-      final dy = v.y - y;
-      final dSq = dx * dx + dy * dy;
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq;
-        bestIdx = k;
-      }
-    }
-    if (bestIdx >= 0) {
-      final existing = vertices[bestIdx];
-      if (origIndex != null && origIndex < existing.minOrigIndex) {
-        existing.minOrigIndex = origIndex;
-        if (origPoint != null) {
-          existing.point = origPoint;
-        }
-      }
-      return bestIdx;
-    }
-
-    final idx = vertices.length;
-    vertices.add(
-      _GraphVertex(
-        x: x,
-        y: y,
-        point: origPoint ?? proj.toLatLng(x, y),
-        minOrigIndex: origIndex ?? 0x3fffffff,
-      ),
-    );
-    return idx;
-  }
-
-  final adj = <int, Set<int>>{};
-  for (var i = 0; i < segCount; i++) {
-    final seg = segments[i];
-    final ts = splits[i]..sort();
-    final uniqueTs = <double>[ts.first];
-    for (var k = 1; k < ts.length; k++) {
-      if ((ts[k] - uniqueTs.last).abs() > 1e-7) {
-        uniqueTs.add(ts[k]);
-      }
-    }
-
-    final dx = seg.end.x - seg.start.x;
-    final dy = seg.end.y - seg.start.y;
-    final subVerts = <int>[];
-    for (final t in uniqueTs) {
-      if (t <= 1e-7) {
-        subVerts.add(
-          snapVertex(
-            seg.start.x,
-            seg.start.y,
-            origPoint: seg.startPoint,
-            origIndex: seg.startOrigIndex,
-          ),
-        );
-      } else if (t >= 1.0 - 1e-7) {
-        subVerts.add(
-          snapVertex(
-            seg.end.x,
-            seg.end.y,
-            origPoint: seg.endPoint,
-            origIndex: seg.endOrigIndex,
-          ),
-        );
-      } else {
-        subVerts.add(snapVertex(seg.start.x + t * dx, seg.start.y + t * dy));
-      }
-    }
-
-    for (var k = 0; k < subVerts.length - 1; k++) {
-      final u = subVerts[k];
-      final v = subVerts[k + 1];
-      if (u == v) continue;
-      (adj[u] ??= <int>{}).add(v);
-      (adj[v] ??= <int>{}).add(u);
-    }
-  }
-
-  // Iteratively prune dangling degree-1 tails (approach & return segments).
-  final queue = <int>[];
-  for (final entry in adj.entries) {
-    if (entry.value.length <= 1) queue.add(entry.key);
-  }
-  while (queue.isNotEmpty) {
-    final u = queue.removeLast();
-    final neighbors = adj.remove(u);
-    if (neighbors == null) continue;
-    for (final v in neighbors) {
-      final vNeighbors = adj[v];
-      if (vNeighbors == null) continue;
-      vNeighbors.remove(u);
-      if (vNeighbors.length <= 1) {
-        queue.add(v);
-      }
-    }
-  }
-
-  if (adj.length < 3) return const <List<LatLngPoint>>[];
-
-  // Precompute neighbor ordering sorted CCW by angle around each vertex.
-  final sortedAdj = <int, List<int>>{};
-  for (final entry in adj.entries) {
-    final u = entry.key;
-    final vu = vertices[u];
-    final nbrs = entry.value.toList(growable: false);
-    nbrs.sort((a, b) {
-      final va = vertices[a];
-      final vb = vertices[b];
-      final angA = math.atan2(va.y - vu.y, va.x - vu.x);
-      final angB = math.atan2(vb.y - vu.y, vb.x - vu.x);
-      return angA.compareTo(angB);
-    });
-    sortedAdj[u] = nbrs;
-  }
-
-  // Half-edge minimal face traversal: next clockwise neighbor from reverse edge
-  // traces counter-clockwise interior faces with positive signed area.
-  final visitedHalfEdges = <(int, int)>{};
-  final resultFaces = <List<LatLngPoint>>[];
-
-  for (final u0 in sortedAdj.keys) {
-    for (final v0 in sortedAdj[u0]!) {
-      if (!visitedHalfEdges.add((u0, v0))) continue;
-
-      final cycle = <int>[u0];
-      var prev = u0;
-      var curr = v0;
-      var closed = false;
-
-      while (true) {
-        if (curr == u0 && prev != v0) {
-          closed = true;
-          break;
-        }
-        cycle.add(curr);
-        final nbrs = sortedAdj[curr];
-        if (nbrs == null || nbrs.isEmpty) break;
-        final backIdx = nbrs.indexOf(prev);
-        if (backIdx < 0) break;
-
-        final next = nbrs[(backIdx - 1 + nbrs.length) % nbrs.length];
-        if (curr == u0 && next == v0) {
-          closed = true;
-          break;
-        }
-        if (!visitedHalfEdges.add((curr, next))) {
-          break;
-        }
-        prev = curr;
-        curr = next;
-        if (cycle.length > adj.length * 4) break;
-      }
-
-      if (!closed || cycle.length < 3) continue;
-
-      for (final simpleCycle in _splitPinchedCycle(cycle)) {
-        if (simpleCycle.length < 3) continue;
-        final metrics = _xyCycleMetrics(simpleCycle, vertices);
-        // Discard negative/zero signed area (unbounded outer face) and tiny/narrow slivers.
-        if (metrics.signedArea <= 0) continue;
-        final area = metrics.signedArea;
-        if (area < minLoopAreaM2) continue;
-        final avgWidth = metrics.perimeter > 0 ? (2.0 * area / metrics.perimeter) : 0.0;
-        if (avgWidth < minLoopAverageWidthMeters) continue;
-
-        final rotated = _rotateToLowestOrigIndex(simpleCycle, vertices);
-        final ring = rotated
-            .map((id) => vertices[id].point)
-            .toList(growable: true);
-        ring.add(ring.first);
-        if (!hasSelfIntersections(ring)) {
-          resultFaces.add(ring);
-        }
-      }
-    }
-  }
-
-  return resultFaces;
-}
-
-void _addPointProjectionSplit(_Xy p, _PlanarSegment seg, List<double> segSplits) {
-  final dx = seg.end.x - seg.start.x;
-  final dy = seg.end.y - seg.start.y;
-  final lenSq = dx * dx + dy * dy;
-  if (lenSq < 1e-6) return;
-
-  final t = ((p.x - seg.start.x) * dx + (p.y - seg.start.y) * dy) / lenSq;
-  if (t <= 1e-4 || t >= 1.0 - 1e-4) return;
-
-  final projX = seg.start.x + t * dx;
-  final projY = seg.start.y + t * dy;
-  final distSq = (p.x - projX) * (p.x - projX) + (p.y - projY) * (p.y - projY);
-  if (distSq <= _vertexSnapMeters * _vertexSnapMeters) {
-    segSplits.add(t);
-  }
-}
-
-List<List<int>> _splitPinchedCycle(List<int> cycle) {
-  final stack = <int>[];
-  final pos = <int, int>{};
-  final simpleCycles = <List<int>>[];
-
-  for (final v in cycle) {
-    final prevPos = pos[v];
-    if (prevPos != null) {
-      final sub = stack.sublist(prevPos);
-      if (sub.length >= 3) {
-        simpleCycles.add(sub);
-      }
-      while (stack.length > prevPos + 1) {
-        final popped = stack.removeLast();
-        pos.remove(popped);
-      }
-    } else {
-      pos[v] = stack.length;
-      stack.add(v);
-    }
-  }
-  if (stack.length >= 3) {
-    simpleCycles.add(stack);
-  }
-  return simpleCycles;
-}
-
-({double signedArea, double perimeter}) _xyCycleMetrics(
-  List<int> cycle,
-  List<_GraphVertex> vertices,
-) {
-  var area2 = 0.0;
-  var perim = 0.0;
-  final m = cycle.length;
-  for (var i = 0; i < m; i++) {
-    final a = vertices[cycle[i]];
-    final b = vertices[cycle[(i + 1) % m]];
-    area2 += a.x * b.y - b.x * a.y;
-    final dx = b.x - a.x;
-    final dy = b.y - a.y;
-    perim += math.sqrt(dx * dx + dy * dy);
-  }
-  return (signedArea: area2 / 2.0, perimeter: perim);
-}
-
-List<int> _rotateToLowestOrigIndex(List<int> cycle, List<_GraphVertex> vertices) {
-  var bestPos = 0;
-  var bestOrig = vertices[cycle.first].minOrigIndex;
-  for (var i = 1; i < cycle.length; i++) {
-    final orig = vertices[cycle[i]].minOrigIndex;
-    if (orig < bestOrig) {
-      bestOrig = orig;
-      bestPos = i;
-    }
-  }
-  if (bestPos == 0) return cycle;
-  return <int>[...cycle.sublist(bestPos), ...cycle.sublist(0, bestPos)];
 }
 
 bool _segmentsIntersectOrTouch(_Xy a1, _Xy a2, _Xy b1, _Xy b2) {
@@ -706,7 +599,6 @@ bool _segmentsIntersectOrTouch(_Xy a1, _Xy a2, _Xy b1, _Xy b2) {
     return t >= -1e-6 && t <= 1.0 + 1e-6 && u >= -1e-6 && u <= 1.0 + 1e-6;
   }
 
-  // Collinear overlap check
   final cross = (b1.x - a1.x) * dy1 - (b1.y - a1.y) * dx1;
   final segLen = math.sqrt(dx1 * dx1 + dy1 * dy1);
   if (segLen > 0 && cross.abs() / segLen <= eps) {

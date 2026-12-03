@@ -8,6 +8,7 @@ import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/domain/models/track_point.dart';
 import 'package:velasso/domain/use_cases/loop_detector.dart';
 
 class MapViewModel extends ChangeNotifier {
@@ -169,6 +170,23 @@ class MapViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<List<List<List<LatLngPoint>>>> _resolveMyBaseTerritoryPolygons() async {
+    final uid = _repo.currentUserId;
+    if (uid == null) return const <List<List<LatLngPoint>>>[];
+
+    if (_layerMode == MapLayerMode.players) {
+      final own = _territories.where((t) => t.id == uid).firstOrNull;
+      if (own != null && own.polygons.isNotEmpty) {
+        return own.polygons;
+      }
+    }
+    try {
+      return await _repo.fetchMyActiveTerritoryPolygons();
+    } catch (_) {
+      return const <List<List<LatLngPoint>>>[];
+    }
+  }
+
   Future<void> pickAndParseRideFile() async {
     _errorMessage = null;
     _lastSubmission = null;
@@ -186,7 +204,12 @@ class MapViewModel extends ChangeNotifier {
         return;
       }
 
-      _pendingImport = await _repo.parseRideFileAsync(bytes: bytes, fileName: file.name);
+      final basePolys = await _resolveMyBaseTerritoryPolygons();
+      _pendingImport = await _repo.parseRideFileAsync(
+        bytes: bytes,
+        fileName: file.name,
+        baseTerritoryPolygons: basePolys,
+      );
       notifyListeners();
     } catch (e) {
       _errorMessage = e.toString();
@@ -197,9 +220,28 @@ class MapViewModel extends ChangeNotifier {
   void setPendingRide(ParsedRideWithLoop prepared) {
     _inspectedRider = null;
     _selectedShowcaseRideId = null;
-    _pendingImport = prepared;
     _lastSubmission = null;
     _errorMessage = null;
+
+    var resolved = prepared;
+    final uid = _repo.currentUserId;
+    if (uid != null && _layerMode == MapLayerMode.players) {
+      final own = _territories.where((t) => t.id == uid).firstOrNull;
+      if (own != null && own.polygons.isNotEmpty) {
+        final loop = detectStreetLoop(
+          prepared.ride.points.map((p) => p.point).toList(growable: false),
+          baseTerritoryPolygons: own.polygons,
+        );
+        resolved = ParsedRideWithLoop(
+          ride: prepared.ride,
+          loopResult: loop,
+          rawBytes: prepared.rawBytes,
+          fileExtension: prepared.fileExtension,
+        );
+      }
+    }
+
+    _pendingImport = resolved;
     notifyListeners();
   }
 
@@ -281,6 +323,8 @@ class MapViewModel extends ChangeNotifier {
         switch (reason) {
           LoopClosureReason.selfIntersectionLasso =>
             'Петля-лассо замкнута (хвост отсечён): ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+          LoopClosureReason.paperIoBaseAnnex =>
+            'Прирезка к вашей территории (Paper.io): +${(areaM2 / 1000000).toStringAsFixed(2)} км²',
           LoopClosureReason.autoClosedChord =>
             'Незамкнутый трек автоматически замкнут по прямой'
                 '${closingChord != null ? " (${(haversineDistanceMeters(closingChord.$1, closingChord.$2) / 1000).toStringAsFixed(1)} км)" : ""}'

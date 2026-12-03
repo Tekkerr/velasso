@@ -37,8 +37,16 @@ class VelassoRepository {
   ParsedRideWithLoop parseRideFile({
     required Uint8List bytes,
     required String fileName,
+    List<List<List<LatLngPoint>>> baseTerritoryPolygons =
+        const <List<List<LatLngPoint>>>[],
   }) {
-    return _parseRideFileOnWorker(_ParseArgs(bytes: bytes, fileName: fileName));
+    return _parseRideFileOnWorker(
+      _ParseArgs(
+        bytes: bytes,
+        fileName: fileName,
+        baseTerritoryPolygons: baseTerritoryPolygons,
+      ),
+    );
   }
 
   /// Offloads heavy FIT/GPX decoding and loop detection to a background Isolate
@@ -46,8 +54,14 @@ class VelassoRepository {
   Future<ParsedRideWithLoop> parseRideFileAsync({
     required Uint8List bytes,
     required String fileName,
+    List<List<List<LatLngPoint>>> baseTerritoryPolygons =
+        const <List<List<LatLngPoint>>>[],
   }) {
-    final args = _ParseArgs(bytes: bytes, fileName: fileName);
+    final args = _ParseArgs(
+      bytes: bytes,
+      fileName: fileName,
+      baseTerritoryPolygons: baseTerritoryPolygons,
+    );
     if (kIsWeb) {
       return Future<ParsedRideWithLoop>.microtask(() => _parseRideFileOnWorker(args));
     }
@@ -57,10 +71,13 @@ class VelassoRepository {
   ParsedRideWithLoop prepareRecordedRide({
     required List<TrackPoint> points,
     required String title,
+    List<List<List<LatLngPoint>>> baseTerritoryPolygons =
+        const <List<List<LatLngPoint>>>[],
   }) {
     final ride = buildRideFromRecordedPoints(points, title: title);
     final loop = detectStreetLoop(
       ride.points.map((p) => p.point).toList(growable: false),
+      baseTerritoryPolygons: baseTerritoryPolygons,
     );
 
     return ParsedRideWithLoop(
@@ -108,6 +125,8 @@ class VelassoRepository {
     );
   }
 
+  Future<List<List<List<LatLngPoint>>>> fetchMyActiveTerritoryPolygons() =>
+      _supabase.fetchMyActiveTerritoryPolygons();
   Future<List<RideRecord>> fetchMyRides() => _supabase.fetchMyRides();
   Future<void> deleteRide(String rideId) => _supabase.deleteRide(rideId);
   Future<RiderShowcase?> fetchRiderShowcase(String userId) =>
@@ -160,9 +179,14 @@ class VelassoRepository {
 }
 
 class _ParseArgs {
-  const _ParseArgs({required this.bytes, required this.fileName});
+  const _ParseArgs({
+    required this.bytes,
+    required this.fileName,
+    this.baseTerritoryPolygons = const <List<List<LatLngPoint>>>[],
+  });
   final Uint8List bytes;
   final String fileName;
+  final List<List<List<LatLngPoint>>> baseTerritoryPolygons;
 }
 
 ParsedRideWithLoop _parseRideFileOnWorker(_ParseArgs args) {
@@ -184,6 +208,7 @@ ParsedRideWithLoop _parseRideFileOnWorker(_ParseArgs args) {
 
   final loop = detectStreetLoop(
     ride.points.map((p) => p.point).toList(growable: false),
+    baseTerritoryPolygons: args.baseTerritoryPolygons,
   );
 
   return ParsedRideWithLoop(

@@ -27,7 +27,7 @@ void main() {
       expect(geoJson['type'], 'MultiPolygon');
       final ring = ((geoJson['coordinates'] as List).first as List).first as List;
       expect(ring.first, equals(ring.last));
-      expect(ring.first, equals(<double>[60.5950, 56.8350]));
+      expect(ring.length, greaterThanOrEqualTo(5));
     });
 
     test('returns LoopNotClosed for out-and-back non-loop ride', () {
@@ -212,6 +212,39 @@ void main() {
       expect(captured.reason, LoopClosureReason.autoClosedChord);
       expect(captured.closingChord, isNotNull);
       expect(captured.areaM2, greaterThan(20000000)); // > 20 km2, not 0.02 km2
+    });
+
+    test('annexes pocket against existing territory like Paper.io when ride exits and re-enters base', () {
+      // Base territory: ~1km x 1km square
+      const basePoly = <List<List<LatLngPoint>>>[
+        <List<LatLngPoint>>[
+          <LatLngPoint>[
+            LatLngPoint(56.8300, 60.5900),
+            LatLngPoint(56.8390, 60.5900),
+            LatLngPoint(56.8390, 60.6060),
+            LatLngPoint(56.8300, 60.6060),
+            LatLngPoint(56.8300, 60.5900),
+          ],
+        ],
+      ];
+
+      // Open ride exits near NE corner of base, loops east ~1.5km, and re-enters near SE corner
+      // Start and finish are ~850m apart (> 250m), so without Paper.io base it wouldn't close by proximity
+      const ride = <LatLngPoint>[
+        LatLngPoint(56.8380, 60.6075), // ~90m east of base NE edge
+        LatLngPoint(56.8380, 60.6300), // ~1.4km east
+        LatLngPoint(56.8305, 60.6300), // ~830m south
+        LatLngPoint(56.8305, 60.6070), // ~60m east of base SE edge
+      ];
+
+      final result = detectStreetLoop(ride, baseTerritoryPolygons: basePoly);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.paperIoBaseAnnex);
+      expect(captured.polygons, isNotEmpty);
+      expect(hasSelfIntersections(captured.polygons.first), isFalse);
+      // Pocket is ~1.4km x 0.83km ~= 1.16 km2
+      expect(captured.areaM2, inInclusiveRange(900000, 1400000));
     });
   });
 }

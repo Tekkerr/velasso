@@ -461,6 +461,15 @@ class SupabaseService {
     );
   }
 
+  Future<List<List<List<LatLngPoint>>>> fetchMyActiveTerritoryPolygons() async {
+    final user = currentUser;
+    if (!_initialized || user == null) {
+      return const <List<List<LatLngPoint>>>[];
+    }
+    final showcase = await fetchRiderShowcase(user.id);
+    return showcase?.activePolygons ?? const <List<List<LatLngPoint>>>[];
+  }
+
   Future<List<RideRecord>> fetchMyRides() async {
     final user = currentUser;
     if (!_initialized || user == null) return const <RideRecord>[];

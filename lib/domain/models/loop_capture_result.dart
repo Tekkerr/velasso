@@ -5,6 +5,7 @@ enum LoopClosureReason {
   startFinishProximity,
   selfIntersectionLasso,
   autoClosedChord,
+  paperIoBaseAnnex,
 }
 
 @immutable
