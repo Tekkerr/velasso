@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="velassoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="blockFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0.22" />
+    </linearGradient>
+  </defs>
+  <polygon points="18,19 31,14 46,20 33,48" fill="url(#blockFill)" />
+  <polygon points="22,25 32,21 40,25 32,42" fill="#10B981" fill-opacity="0.28" />
+  <path d="M16 17 L32 51 L48 18 C43 13 24 12 16 17 Z" stroke="url(#velassoGrad)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="48" cy="18" r="4.2" fill="#22D3EE" />
+  <circle cx="48" cy="18" r="2" fill="#FFFFFF" />
+</svg>
