@@ -36,6 +36,7 @@ class ProfileViewModel extends ChangeNotifier {
 
   bool get isCloudConfigured => _repo.isCloudConfigured;
   bool get isAuthenticated => _repo.isAuthenticated;
+  String? get currentUserEmail => _repo.currentUserEmail;
 
   Future<void> loadAll() async {
     _isLoading = true;
@@ -110,6 +111,24 @@ class ProfileViewModel extends ChangeNotifier {
     if (p == null) return;
     await _repo.updateProfile(displayName: p.displayName, colorHex: colorHex);
     await loadAll();
+  }
+
+  Future<void> updateDisplayName(String displayName) async {
+    final p = _profile;
+    final trimmed = displayName.trim();
+    if (p == null || trimmed.isEmpty) return;
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      await _repo.updateProfile(displayName: trimmed, colorHex: p.colorHex);
+      _infoMessage = 'Имя профиля обновлено.';
+      await loadAll();
+    } catch (e) {
+      _errorMessage = 'Не удалось обновить имя: $e';
+      _isLoading = false;
+      notifyListeners();
+    }
   }
 
   Future<void> createClub(String name) async {

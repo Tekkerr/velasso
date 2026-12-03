@@ -201,10 +201,35 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       },
                       onCameraMoveEnd: (_) => _onCameraMoveEnd(),
                       layers: _buildMapLayers(c),
-                      children: const <Widget>[
-                        MapScalebar(),
-                        MapCompass(),
-                        MapControlButtons(),
+                      children: <Widget>[
+                        MapScalebar(
+                          alignment: Alignment.topLeft,
+                          padding: EdgeInsets.only(
+                            top: vm.isCloudConfigured ? 76 : 136,
+                            left: 16,
+                          ),
+                          backgroundColor: c.surface.withValues(alpha: 0.90),
+                          lineColor: c.ink,
+                          textStyle: TextStyle(
+                            color: c.ink,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        MapCompass(
+                          alignment: Alignment.topRight,
+                          padding: const EdgeInsets.only(top: 76, right: 16),
+                          radius: 20,
+                          backgroundColor: c.surface.withValues(alpha: 0.94),
+                          borderColor: c.border,
+                          needleColor: c.heartCoral,
+                        ),
+                        MapControlButtons(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 16),
+                          backgroundColor: c.surface,
+                          iconColor: c.ink,
+                        ),
                       ],
                     )
                   : Container(

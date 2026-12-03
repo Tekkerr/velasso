@@ -222,7 +222,7 @@ class SupabaseService {
 
     final row = await _client
         .from('profiles')
-        .select('*, clubs(name)')
+        .select('*, clubs!profiles_club_id_fkey(name)')
         .eq('id', user.id)
         .maybeSingle();
     if (row == null) return null;
@@ -246,7 +246,7 @@ class SupabaseService {
     if (!_initialized) return const <RiderProfile>[];
     final rows = await _client
         .from('profiles')
-        .select('*, clubs(name)')
+        .select('*, clubs!profiles_club_id_fkey(name)')
         .order('total_area_m2', ascending: false)
         .limit(20);
 

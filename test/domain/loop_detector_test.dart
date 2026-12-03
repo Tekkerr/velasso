@@ -52,7 +52,7 @@ void main() {
         LatLngPoint(56.8386, 60.6050), // north ~400m
         LatLngPoint(56.8386, 60.5980), // west
         LatLngPoint(56.8342, 60.5980), // crosses previous east-west segment at (56.8350, 60.5980)
-        LatLngPoint(56.8342, 60.5850), // tail end far from start
+        LatLngPoint(56.8342, 60.5780), // tail end far from start (> 250m)
       ];
 
       final result = detectStreetLoop(route);
@@ -120,6 +120,39 @@ void main() {
       final captured = result as LoopCaptured;
       expect(captured.reason, LoopClosureReason.startFinishProximity);
       expect(captured.areaM2, greaterThan(3000000));
+    });
+
+    test('strips narrow out-and-back road corridors while preserving simple main loop', () {
+      // Narrow ~4m out-and-back approach (crossing slightly) leading into a 400m x 500m loop
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8350, 60.5850),
+        LatLngPoint(56.8350, 60.5950),
+        LatLngPoint(56.8386, 60.5950), // north ~400m
+        LatLngPoint(56.8386, 60.6032), // east ~500m
+        LatLngPoint(56.8350, 60.6032), // south ~400m
+        LatLngPoint(56.8350, 60.5950), // back to start of loop
+        LatLngPoint(56.835035, 60.5900), // ~3.9m offset return along same road
+        LatLngPoint(56.835035, 60.5850),
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.polygons, hasLength(1));
+      expect(hasSelfIntersections(captured.polygons.first), isFalse);
+      expect(captured.areaM2, inInclusiveRange(170000, 230000));
+    });
+
+    test('returns LoopNotClosed for pure out-and-back ride with 3m GPS jitter', () {
+      const route = <LatLngPoint>[
+        LatLngPoint(56.835000, 60.585000),
+        LatLngPoint(56.835000, 60.600000),
+        LatLngPoint(56.835027, 60.600000), // ~3m across road
+        LatLngPoint(56.835027, 60.585000), // back to start
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopNotClosed>());
     });
   });
 }

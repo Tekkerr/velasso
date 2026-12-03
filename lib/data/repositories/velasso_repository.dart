@@ -32,6 +32,7 @@ class VelassoRepository {
   bool get isCloudConfigured => _supabase.isReady;
   bool get isAuthenticated => _supabase.currentUser != null;
   String? get currentUserId => _supabase.currentUser?.id;
+  String? get currentUserEmail => _supabase.currentUser?.email;
 
   Stream<dynamic> get authChanges => _supabase.authStateChanges;
 

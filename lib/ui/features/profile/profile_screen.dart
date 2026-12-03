@@ -16,6 +16,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
+  final _editNameCtrl = TextEditingController();
   final _clubNameCtrl = TextEditingController();
   final _inviteCtrl = TextEditingController();
   bool _isSignUpMode = false;
@@ -31,6 +32,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _emailCtrl.dispose();
     _passCtrl.dispose();
     _nameCtrl.dispose();
+    _editNameCtrl.dispose();
     _clubNameCtrl.dispose();
     _inviteCtrl.dispose();
     super.dispose();
@@ -124,7 +126,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 6),
             Text(
               vm.isCloudConfigured
-                  ? 'Синхронизация территорий с друзьями и велоклубами через Supabase.'
+                  ? 'Единый аккаунт Velasso: один Email и пароль синхронизируют заезды, цвет кварталов и клуб между сайтом и Android-приложением.'
                   : 'Для входа запустите приложение с ключами Supabase из .env.local.',
               style: TextStyle(fontSize: 13, color: c.mutedInk),
             ),
@@ -210,6 +212,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         '@${p.username}${p.clubName != null ? " · Клуб «${p.clubName}»" : ""}',
                         style: TextStyle(fontSize: 13, color: c.mutedInk),
                       ),
+                      if (vm.currentUserEmail != null)
+                        Text(
+                          vm.currentUserEmail!,
+                          style: TextStyle(fontSize: 12, color: c.mutedInk),
+                        ),
                     ],
                   ),
                 ),
@@ -231,6 +238,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Text(
                   'Пробег: ${formatDistance(p.totalDistanceM)}',
                   style: VelassoTheme.tabularMetricStyle.copyWith(color: c.ink, fontSize: 15),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: _editNameCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Имя в рейтинге (сейчас: ${p.displayName})',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: vm.isLoading
+                      ? null
+                      : () async {
+                          await vm.updateDisplayName(_editNameCtrl.text);
+                          _editNameCtrl.clear();
+                        },
+                  child: const Text('Сохранить'),
                 ),
               ],
             ),
@@ -321,7 +351,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     (club) => Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
                       child: Text(
-                        '${club.name} — код: ${club.inviteCode}',
+                        '${club.name} (код: ${club.inviteCode})',
                         style: TextStyle(fontSize: 13, color: c.ink),
                       ),
                     ),
