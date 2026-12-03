@@ -32,7 +32,7 @@ lib/
 - Always use `FontFeature.tabularFigures()` for speed, heart rate, power, cadence, distance, and area numbers.
 
 ## Engineering & Security Rules
-- Follow `.agents/skills/ub-mode/SKILL.md` and `.agents/skills/frontend-design/SKILL.md`.
+- Follow `.agents/skills/ub-mode/SKILL.md`, `.agents/skills/frontend-design/SKILL.md`, `.agents/rules/vibe-coding-protocol.md`, and `docs/VIBE_CODING_GUIDE.md`.
 - Every `.FIT`/`.GPX`/GPS submission must be **idempotent** (`unique (user_id, file_hash)`).
 - Never commit `.env` or `.env.local` secrets; only publishable keys on clients.
 - Enforce strict Dart typing (`strict-casts`, `strict-inference`, `strict-raw-types`) in `analysis_options.yaml`.

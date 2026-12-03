@@ -12,9 +12,11 @@
 - **Клиент**: Flutter (Android + Web), `maplibre`, `go_router`, `fit_dart_sdk`, `xml`, `fl_chart`
 - **Бэкенд и геометрия**: Supabase (`PostgreSQL` + `PostGIS`, `Edge Functions`, `Auth`, `Storage`, `RLS`)
 
-## Рабочая версия и безопасность
+## Рабочая версия и документация
 - **Веб-версия (GitHub Pages)**: https://tekkerr.github.io/velasso/
 - **Архитектура безопасности и антиспама**: [SECURITY.md](SECURITY.md)
+- **Гайд по вайбкодингу и проверке качества (QA)**: [docs/VIBE_CODING_GUIDE.md](docs/VIBE_CODING_GUIDE.md)
+- **Отдельный проект для Antigravity**: [velasso.code-workspace](velasso.code-workspace)
 
 ## Локальный запуск
 1. Скопируйте `.env.example` в `.env.local` и укажите `SUPABASE_URL` и `SUPABASE_PUBLISHABLE_KEY`.

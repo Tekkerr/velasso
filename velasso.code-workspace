@@ -1,0 +1,19 @@
+{
+  "folders": [
+    {
+      "name": "Velasso",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "files.watcherExclude": {
+      "**/.dart_tool/**": true,
+      "**/build/**": true,
+      "**/.git/objects/**": true
+    },
+    "search.exclude": {
+      "**/.dart_tool": true,
+      "**/build": true
+    }
+  }
+}
