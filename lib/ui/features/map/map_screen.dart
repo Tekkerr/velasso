@@ -31,6 +31,7 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   MapController? _mapController;
   Timer? _cameraDebounce;
+  CameraPosition? _savedCamera;
   bool _isAppPaused = false;
   bool _hasUserLocation = false;
 
@@ -59,6 +60,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   void _onCameraMoveEnd() {
+    _savedCamera = _mapController?.getCamera();
     _cameraDebounce?.cancel();
     _cameraDebounce = Timer(const Duration(milliseconds: 400), () {
       final bounds = _mapController?.getVisibleBounds();
@@ -188,6 +190,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _trySilentAutoLocate() async {
+    if (_savedCamera != null) return;
     try {
       final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.whileInUse ||
@@ -280,13 +283,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       paused: _isAppPaused,
                       options: MapOptions(
                         style: mapStyle,
-                        initCamera: const CameraUpdate.position(
-                          center: Geographic(
-                            lon: AppConfig.defaultLng,
-                            lat: AppConfig.defaultLat,
-                          ),
-                          zoom: AppConfig.defaultZoom,
-                        ),
+                        initCamera: _savedCamera?.toCameraUpdate() ??
+                            const CameraUpdate.position(
+                              center: Geographic(
+                                lon: AppConfig.defaultLng,
+                                lat: AppConfig.defaultLat,
+                              ),
+                              zoom: AppConfig.defaultZoom,
+                            ),
                         maxPitch: 45,
                       ),
                       onMapCreated: (controller) {
@@ -377,7 +381,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         _MapStyleMenuButton(
                           activeStyle: activeStyle,
                           isCompact: isNarrow,
-                          onSelected: vm.setMapStyle,
+                          onSelected: (style) {
+                            _savedCamera = _mapController?.getCamera();
+                            vm.setMapStyle(style);
+                          },
                         ),
                         SizedBox(width: isNarrow ? 6 : 8),
                         Material(
@@ -624,18 +631,8 @@ class _MapStyleMenuButton extends StatelessWidget {
         tooltip: 'Слой и тропинки карты',
         initialValue: activeStyle,
         onSelected: onSelected,
-        padding: EdgeInsets.all(isCompact ? 6 : 8),
-        constraints: isCompact
-            ? const BoxConstraints.tightFor(width: 38, height: 38)
-            : const BoxConstraints.tightFor(width: 44, height: 44),
-        icon: Icon(
-          Icons.map_outlined,
-          size: isCompact ? 18 : 22,
-          color: activeStyle == VelassoMapStyle.cyclosm ||
-                  activeStyle == VelassoMapStyle.liberty
-              ? c.emerald
-              : c.ink,
-        ),
+        borderRadius: BorderRadius.circular(12),
+        constraints: const BoxConstraints(minWidth: 250, maxWidth: 320),
         itemBuilder: (context) => VelassoMapStyle.values
             .map(
               (style) => PopupMenuItem<VelassoMapStyle>(
@@ -650,29 +647,45 @@ class _MapStyleMenuButton extends StatelessWidget {
                       color: style == activeStyle ? c.emerald : c.mutedInk,
                     ),
                     const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          style.label,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: c.ink,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            style.label,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: c.ink,
+                            ),
                           ),
-                        ),
-                        Text(
-                          style.subtitle,
-                          style: TextStyle(fontSize: 11, color: c.mutedInk),
-                        ),
-                      ],
+                          Text(
+                            style.subtitle,
+                            style: TextStyle(fontSize: 11, color: c.mutedInk),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
             )
             .toList(growable: false),
+        child: SizedBox(
+          width: isCompact ? 38 : 44,
+          height: isCompact ? 38 : 44,
+          child: Center(
+            child: Icon(
+              Icons.map_outlined,
+              size: isCompact ? 18 : 22,
+              color: activeStyle == VelassoMapStyle.cyclosm ||
+                      activeStyle == VelassoMapStyle.liberty
+                  ? c.emerald
+                  : c.ink,
+            ),
+          ),
+        ),
       ),
     );
   }
