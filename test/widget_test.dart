@@ -1,30 +1,31 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-
+import 'package:velasso/data/repositories/velasso_repository.dart';
+import 'package:velasso/data/services/supabase_service.dart';
 import 'package:velasso/main.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('VelassoApp renders Daylight Atlas map screen and switches tabs', (tester) async {
+    final repo = VelassoRepository(supabaseService: SupabaseService());
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(
+      VelassoApp(
+        repository: repo,
+        enableNativeMap: false,
+      ),
+    );
+    await tester.pumpAndSettle();
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    expect(find.text('VELASSO'), findsOneWidget);
+    expect(find.text('Игроки'), findsOneWidget);
+    expect(find.text('Сообщества'), findsOneWidget);
+    expect(find.text('Импорт .FIT / .GPX'), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.text('Заезды'));
+    await tester.pumpAndSettle();
+    expect(find.text('Заезды и телеметрия'), findsOneWidget);
+
+    await tester.tap(find.text('Профиль'));
+    await tester.pumpAndSettle();
+    expect(find.text('Профиль, клубы и рейтинг'), findsOneWidget);
   });
 }

@@ -1,0 +1,78 @@
+import 'package:go_router/go_router.dart';
+import 'package:velasso/ui/app_shell.dart';
+import 'package:velasso/ui/core/velasso_theme.dart';
+import 'package:velasso/ui/features/map/map_screen.dart';
+import 'package:velasso/ui/features/map/map_view_model.dart';
+import 'package:velasso/ui/features/profile/profile_screen.dart';
+import 'package:velasso/ui/features/profile/profile_view_model.dart';
+import 'package:velasso/ui/features/record/record_screen.dart';
+import 'package:velasso/ui/features/record/record_view_model.dart';
+import 'package:velasso/ui/features/rides/rides_screen.dart';
+import 'package:velasso/ui/features/rides/rides_view_model.dart';
+
+GoRouter createVelassoRouter({
+  required ThemeController themeController,
+  required MapViewModel mapViewModel,
+  required RecordViewModel recordViewModel,
+  required RidesViewModel ridesViewModel,
+  required ProfileViewModel profileViewModel,
+  bool enableNativeMap = true,
+}) {
+  return GoRouter(
+    initialLocation: '/map',
+    routes: <RouteBase>[
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return VelassoAppShell(
+            navigationShell: navigationShell,
+            themeController: themeController,
+          );
+        },
+        branches: <StatefulShellBranch>[
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: '/map',
+                builder: (context, state) => MapScreen(
+                  viewModel: mapViewModel,
+                  themeController: themeController,
+                  enableNativeMap: enableNativeMap,
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: '/record',
+                builder: (context, state) => RecordScreen(
+                  viewModel: recordViewModel,
+                  onRidePrepared: (prepared) {
+                    mapViewModel.setPendingRide(prepared);
+                    context.go('/map');
+                  },
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: '/rides',
+                builder: (context, state) => RidesScreen(viewModel: ridesViewModel),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: <RouteBase>[
+              GoRoute(
+                path: '/profile',
+                builder: (context, state) => ProfileScreen(viewModel: profileViewModel),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+}

@@ -1,0 +1,350 @@
+import 'dart:typed_data';
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:velasso/core/config/app_config.dart';
+import 'package:velasso/domain/models/loop_capture_result.dart';
+import 'package:velasso/domain/models/parsed_ride.dart';
+import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/domain/models/track_point.dart';
+
+class SupabaseService {
+  bool _initialized = false;
+
+  bool get isReady => _initialized;
+
+  Future<void> initializeIfConfigured() async {
+    if (_initialized || !AppConfig.isConfigured) return;
+    await Supabase.initialize(
+      url: AppConfig.supabaseUrl,
+      publishableKey: AppConfig.supabasePublishableKey,
+    );
+    _initialized = true;
+  }
+
+  SupabaseClient get _client {
+    if (!_initialized) {
+      throw StateError(
+        'Supabase не настроен. Запустите приложение с SUPABASE_URL и SUPABASE_PUBLISHABLE_KEY.',
+      );
+    }
+    return Supabase.instance.client;
+  }
+
+  User? get currentUser => _initialized ? _client.auth.currentUser : null;
+
+  Stream<AuthState> get authStateChanges => _initialized
+      ? _client.auth.onAuthStateChange
+      : const Stream<AuthState>.empty();
+
+  Future<AuthResponse> signInWithPassword({
+    required String email,
+    required String password,
+  }) async {
+    return _client.auth.signInWithPassword(
+      email: email.trim(),
+      password: password,
+    );
+  }
+
+  Future<AuthResponse> signUp({
+    required String email,
+    required String password,
+    required String displayName,
+  }) async {
+    return _client.auth.signUp(
+      email: email.trim(),
+      password: password,
+      data: <String, dynamic>{'display_name': displayName.trim()},
+    );
+  }
+
+  Future<void> signOut() async {
+    if (!_initialized) return;
+    await _client.auth.signOut();
+  }
+
+  Future<List<TerritoryFeature>> fetchMapTerritories({
+    required double minLng,
+    required double minLat,
+    required double maxLng,
+    required double maxLat,
+    required MapLayerMode mode,
+  }) async {
+    if (!_initialized) return const <TerritoryFeature>[];
+
+    final raw = await _client.rpc(
+      'get_map_territories',
+      params: <String, dynamic>{
+        'min_lng': minLng,
+        'min_lat': minLat,
+        'max_lng': maxLng,
+        'max_lat': maxLat,
+        'layer_mode': mode.rpcValue,
+      },
+    );
+
+    if (raw is! Map<String, dynamic>) return const <TerritoryFeature>[];
+    final features = raw['features'];
+    if (features is! List) return const <TerritoryFeature>[];
+
+    final result = <TerritoryFeature>[];
+    for (final item in features) {
+      if (item is! Map) continue;
+      final featureMap = Map<String, dynamic>.from(item);
+      final props = featureMap['properties'] is Map
+          ? Map<String, dynamic>.from(featureMap['properties'] as Map)
+          : const <String, dynamic>{};
+      final geom = featureMap['geometry'] is Map
+          ? Map<String, dynamic>.from(featureMap['geometry'] as Map)
+          : null;
+      if (geom == null) continue;
+
+      final polygons = _parseGeometryToPolygons(geom);
+      if (polygons.isEmpty) continue;
+
+      final isClubs = mode == MapLayerMode.clubs;
+      final id = isClubs
+          ? (props['club_id'] as String? ?? '')
+          : (props['user_id'] as String? ?? '');
+      final title = isClubs
+          ? (props['name'] as String? ?? 'Велоклуб')
+          : (props['display_name'] as String? ??
+              props['username'] as String? ??
+              'Райдер');
+      final subtitle = isClubs
+          ? 'Участников с территорией: ${props['members_count'] ?? 1}'
+          : '@${props['username'] ?? 'rider'}';
+
+      result.add(
+        TerritoryFeature(
+          id: id,
+          title: title,
+          subtitle: subtitle,
+          colorHex: props['color_hex'] as String? ?? '#10B981',
+          areaM2: (props['area_m2'] as num?)?.toDouble() ?? 0,
+          polygons: polygons,
+        ),
+      );
+    }
+    return result;
+  }
+
+  Future<String?> uploadRawRideFile({
+    required Uint8List bytes,
+    required String fileHash,
+    required String extension,
+  }) async {
+    final user = currentUser;
+    if (user == null) return null;
+
+    final path = '${user.id}/$fileHash.$extension';
+    await _client.storage.from('ride-files').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(upsert: true),
+        );
+    return path;
+  }
+
+  Future<RideSubmissionResult> submitRideAndClaimTerritory({
+    required ParsedRide ride,
+    required LoopCaptureResult loopResult,
+    String? storagePath,
+  }) async {
+    final Map<String, dynamic>? polygonGeoJson =
+        loopResult is LoopCaptured ? loopResult.toMultiPolygonGeoJson() : null;
+
+    final raw = await _client.rpc(
+      'submit_ride_and_claim_territory',
+      params: <String, dynamic>{
+        'p_title': ride.title,
+        'p_source': ride.source.dbValue,
+        'p_file_hash': ride.fileHash,
+        'p_started_at': ride.startedAt.toUtc().toIso8601String(),
+        'p_duration_sec': ride.durationSec,
+        'p_distance_m': ride.distanceM,
+        'p_route_geojson': ride.toRouteGeoJson(),
+        'p_polygon_geojson': polygonGeoJson,
+        'p_storage_path': storagePath,
+        'p_avg_speed_kmh': ride.avgSpeedKmh,
+        'p_max_speed_kmh': ride.maxSpeedKmh,
+        'p_elevation_gain_m': ride.elevationGainM,
+        'p_avg_hr': ride.avgHr,
+        'p_max_hr': ride.maxHr,
+        'p_avg_power_w': ride.avgPowerW,
+        'p_avg_cadence': ride.avgCadence,
+        'p_telemetry_samples':
+            ride.telemetrySamples.map((s) => s.toJson()).toList(growable: false),
+      },
+    );
+
+    final map = Map<String, dynamic>.from(raw as Map);
+    final status = map['status'] as String? ?? 'claimed';
+    final rideId = map['ride_id'] as String? ?? '';
+    final capturedAreaM2 = (map['captured_area_m2'] as num?)?.toDouble() ?? 0;
+    final stolenAreaM2 = (map['stolen_area_m2'] as num?)?.toDouble() ?? 0;
+
+    if (status == 'duplicate') {
+      return RideDuplicate(
+        rideId: rideId,
+        capturedAreaM2: capturedAreaM2,
+        stolenAreaM2: stolenAreaM2,
+      );
+    }
+
+    return RideClaimed(
+      rideId: rideId,
+      capturedAreaM2: capturedAreaM2,
+      stolenAreaM2: stolenAreaM2,
+      totalAreaM2: (map['total_area_m2'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  Future<List<RideRecord>> fetchMyRides() async {
+    final user = currentUser;
+    if (!_initialized || user == null) return const <RideRecord>[];
+
+    final rows = await _client
+        .from('rides')
+        .select()
+        .eq('user_id', user.id)
+        .order('started_at', ascending: false)
+        .limit(40);
+
+    return rows
+        .map((row) => RideRecord.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
+  }
+
+  Future<RiderProfile?> fetchCurrentProfile() async {
+    final user = currentUser;
+    if (!_initialized || user == null) return null;
+
+    final row = await _client
+        .from('profiles')
+        .select('*, clubs(name)')
+        .eq('id', user.id)
+        .maybeSingle();
+    if (row == null) return null;
+    return RiderProfile.fromJson(Map<String, dynamic>.from(row));
+  }
+
+  Future<void> updateProfile({
+    required String displayName,
+    required String colorHex,
+  }) async {
+    final user = currentUser;
+    if (user == null) return;
+
+    await _client.from('profiles').update(<String, dynamic>{
+      'display_name': displayName.trim(),
+      'color_hex': colorHex,
+    }).eq('id', user.id);
+  }
+
+  Future<List<RiderProfile>> fetchLeaderboard() async {
+    if (!_initialized) return const <RiderProfile>[];
+    final rows = await _client
+        .from('profiles')
+        .select('*, clubs(name)')
+        .order('total_area_m2', ascending: false)
+        .limit(20);
+
+    return rows
+        .map((row) => RiderProfile.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
+  }
+
+  Future<List<ClubSummary>> fetchClubs() async {
+    if (!_initialized) return const <ClubSummary>[];
+    final rows = await _client
+        .from('clubs')
+        .select()
+        .order('created_at', ascending: false)
+        .limit(30);
+
+    return rows
+        .map((row) => ClubSummary.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
+  }
+
+  Future<void> createClub({
+    required String name,
+    required String colorHex,
+  }) async {
+    final user = currentUser;
+    if (user == null) return;
+
+    final cleanName = name.trim();
+    final slug =
+        '${cleanName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9а-яё]+'), '-')}-${DateTime.now().millisecondsSinceEpoch % 10000}';
+
+    final club = await _client
+        .from('clubs')
+        .insert(<String, dynamic>{
+          'name': cleanName,
+          'slug': slug,
+          'color_hex': colorHex,
+          'owner_id': user.id,
+        })
+        .select()
+        .single();
+
+    await _client.from('profiles').update(<String, dynamic>{
+      'club_id': club['id'],
+    }).eq('id', user.id);
+  }
+
+  Future<bool> joinClubByInviteCode(String inviteCode) async {
+    final user = currentUser;
+    if (user == null) return false;
+
+    final club = await _client
+        .from('clubs')
+        .select('id')
+        .eq('invite_code', inviteCode.trim())
+        .maybeSingle();
+
+    if (club == null) return false;
+
+    await _client.from('profiles').update(<String, dynamic>{
+      'club_id': club['id'],
+    }).eq('id', user.id);
+    return true;
+  }
+
+  List<List<LatLngPoint>> _parseGeometryToPolygons(Map<String, dynamic> geom) {
+    final type = geom['type'] as String?;
+    final coords = geom['coordinates'];
+    if (coords is! List) return const <List<LatLngPoint>>[];
+
+    final polygons = <List<LatLngPoint>>[];
+    if (type == 'Polygon' && coords.isNotEmpty) {
+      final ring = _parseRing(coords.first);
+      if (ring.length >= 3) polygons.add(ring);
+    } else if (type == 'MultiPolygon') {
+      for (final poly in coords) {
+        if (poly is List && poly.isNotEmpty) {
+          final ring = _parseRing(poly.first);
+          if (ring.length >= 3) polygons.add(ring);
+        }
+      }
+    }
+    return polygons;
+  }
+
+  List<LatLngPoint> _parseRing(dynamic rawRing) {
+    if (rawRing is! List) return const <LatLngPoint>[];
+    final points = <LatLngPoint>[];
+    for (final coord in rawRing) {
+      if (coord is List && coord.length >= 2) {
+        final lng = (coord[0] as num).toDouble();
+        final lat = (coord[1] as num).toDouble();
+        if (lat.abs() <= 90 && lng.abs() <= 180) {
+          points.add(LatLngPoint(lat, lng));
+        }
+      }
+    }
+    return points;
+  }
+}

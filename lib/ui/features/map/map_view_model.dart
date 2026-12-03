@@ -1,0 +1,174 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:velasso/core/config/app_config.dart';
+import 'package:velasso/data/repositories/velasso_repository.dart';
+import 'package:velasso/domain/models/loop_capture_result.dart';
+import 'package:velasso/domain/models/territory_models.dart';
+
+class MapViewModel extends ChangeNotifier {
+  MapViewModel({required VelassoRepository repository}) : _repo = repository;
+
+  final VelassoRepository _repo;
+
+  MapLayerMode _layerMode = MapLayerMode.players;
+  MapLayerMode get layerMode => _layerMode;
+
+  List<TerritoryFeature> _territories = const <TerritoryFeature>[];
+  List<TerritoryFeature> get territories => _territories;
+
+  TerritoryFeature? _selectedTerritory;
+  TerritoryFeature? get selectedTerritory => _selectedTerritory;
+
+  ParsedRideWithLoop? _pendingImport;
+  ParsedRideWithLoop? get pendingImport => _pendingImport;
+
+  RideSubmissionResult? _lastSubmission;
+  RideSubmissionResult? get lastSubmission => _lastSubmission;
+
+  bool _isLoading = false;
+  bool get isLoading => _isLoading;
+
+  bool _isSubmitting = false;
+  bool get isSubmitting => _isSubmitting;
+
+  String? _errorMessage;
+  String? get errorMessage => _errorMessage;
+
+  bool get isCloudConfigured => _repo.isCloudConfigured;
+  bool get isAuthenticated => _repo.isAuthenticated;
+
+  double get visibleAreaM2 => _territories.fold<double>(
+        0,
+        (sum, f) => sum + f.areaM2,
+      );
+
+  Future<void> loadTerritories({
+    double minLng = AppConfig.defaultLng - 0.35,
+    double minLat = AppConfig.defaultLat - 0.25,
+    double maxLng = AppConfig.defaultLng + 0.35,
+    double maxLat = AppConfig.defaultLat + 0.25,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      _territories = await _repo.fetchMapTerritories(
+        minLng: minLng,
+        minLat: minLat,
+        maxLng: maxLng,
+        maxLat: maxLat,
+        mode: _layerMode,
+      );
+    } catch (e) {
+      _errorMessage = 'Не удалось загрузить карту территорий: $e';
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setLayerMode(MapLayerMode mode) async {
+    if (_layerMode == mode) return;
+    _layerMode = mode;
+    _selectedTerritory = null;
+    notifyListeners();
+    await loadTerritories();
+  }
+
+  void selectTerritory(TerritoryFeature? feature) {
+    _selectedTerritory = feature;
+    notifyListeners();
+  }
+
+  Future<void> pickAndParseRideFile() async {
+    _errorMessage = null;
+    _lastSubmission = null;
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: const <String>['fit', 'gpx'],
+      );
+      if (file == null) return;
+
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) {
+        _errorMessage = 'Не удалось прочитать содержимое файла.';
+        notifyListeners();
+        return;
+      }
+
+      _pendingImport = _repo.parseRideFile(bytes: bytes, fileName: file.name);
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = e.toString();
+      notifyListeners();
+    }
+  }
+
+  void loadSampleCityLoop() {
+    _errorMessage = null;
+    _lastSubmission = null;
+    try {
+      final bytes = SampleRideFactory.createCityLoopGpxBytes();
+      _pendingImport = _repo.parseRideFile(
+        bytes: bytes,
+        fileName: 'central_loop_demo.gpx',
+      );
+      notifyListeners();
+    } catch (e) {
+      _errorMessage = e.toString();
+      notifyListeners();
+    }
+  }
+
+  void setPendingRide(ParsedRideWithLoop prepared) {
+    _pendingImport = prepared;
+    _lastSubmission = null;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  void clearPendingImport() {
+    _pendingImport = null;
+    _lastSubmission = null;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  Future<bool> submitPendingImport() async {
+    final pending = _pendingImport;
+    if (pending == null) return false;
+
+    _isSubmitting = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final result = await _repo.submitParsedRide(pending);
+      _lastSubmission = result;
+      _pendingImport = null;
+      await loadTerritories();
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString();
+      return false;
+    } finally {
+      _isSubmitting = false;
+      notifyListeners();
+    }
+  }
+
+  String describePendingLoop(LoopCaptureResult loop) {
+    return switch (loop) {
+      LoopCaptured(:final areaM2, :final reason) =>
+        reason == LoopClosureReason.selfIntersectionLasso
+            ? 'Петля-лассо замкнута (хвост отсечён): ${(areaM2 / 1000000).toStringAsFixed(2)} км²'
+            : 'Контур замкнут по улицам: ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+      LoopNotClosed(:final gapMeters) =>
+        'Контур не замкнут (разрыв ${gapMeters.round()} м). Заезд сохранится без захвата территории.',
+      LoopExceedsLimit(:final areaM2) =>
+        'Площадь петли ${(areaM2 / 1000000).toStringAsFixed(1)} км² превышает лимит 50 км².',
+    };
+  }
+}

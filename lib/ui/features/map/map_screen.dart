@@ -1,0 +1,647 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:maplibre/maplibre.dart';
+import 'package:velasso/core/config/app_config.dart';
+import 'package:velasso/core/utils/formatters.dart';
+import 'package:velasso/data/repositories/velasso_repository.dart';
+import 'package:velasso/domain/models/loop_capture_result.dart';
+import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/ui/core/velasso_theme.dart';
+import 'package:velasso/ui/features/map/map_view_model.dart';
+
+class MapScreen extends StatefulWidget {
+  const MapScreen({
+    super.key,
+    required this.viewModel,
+    required this.themeController,
+    this.enableNativeMap = true,
+  });
+
+  final MapViewModel viewModel;
+  final ThemeController themeController;
+  final bool enableNativeMap;
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  MapController? _mapController;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.viewModel.loadTerritories();
+  }
+
+  Color _parseHexColor(String hex, Color fallback) {
+    final clean = hex.replaceFirst('#', '');
+    if (clean.length != 6) return fallback;
+    final val = int.tryParse(clean, radix: 16);
+    if (val == null) return fallback;
+    return Color(0xFF000000 | val);
+  }
+
+  List<Layer> _buildMapLayers(VelassoColors c) {
+    final layers = <Layer>[];
+    final territories = widget.viewModel.territories;
+
+    for (var i = 0; i < territories.length; i++) {
+      final t = territories[i];
+      final baseColor = _parseHexColor(t.colorHex, c.emerald);
+      final features = t.polygons
+          .map(
+            (ring) => Feature<Polygon>(
+              geometry: Polygon.from(<List<Geographic>>[
+                ring
+                    .map((p) => Geographic(lon: p.lng, lat: p.lat))
+                    .toList(growable: false),
+              ]),
+            ),
+          )
+          .toList(growable: false);
+
+      layers.add(
+        PolygonLayer(
+          id: 'territory-$i-${t.id}',
+          polygons: features,
+          color: Literal(baseColor.withValues(alpha: 0.30)),
+          outlineColor: Literal(baseColor),
+          onClick: (_) => widget.viewModel.selectTerritory(t),
+        ),
+      );
+    }
+
+    final pending = widget.viewModel.pendingImport;
+    if (pending != null) {
+      if (pending.loopResult case final LoopCaptured captured) {
+        final previewPolys = captured.polygons
+            .map(
+              (ring) => Feature<Polygon>(
+                geometry: Polygon.from(<List<Geographic>>[
+                  ring
+                      .map((p) => Geographic(lon: p.lng, lat: p.lat))
+                      .toList(growable: false),
+                ]),
+              ),
+            )
+            .toList(growable: false);
+        layers.add(
+          PolygonLayer(
+            id: 'pending-loop-fill',
+            polygons: previewPolys,
+            color: Literal(c.emerald.withValues(alpha: 0.36)),
+            outlineColor: Literal(c.emerald),
+          ),
+        );
+      }
+
+      final routeCoords = pending.ride.points
+          .map((p) => Geographic(lon: p.lng, lat: p.lat))
+          .toList(growable: false);
+      if (routeCoords.length >= 2) {
+        layers.add(
+          PolylineLayer(
+            id: 'pending-route-line',
+            polylines: <Feature<LineString>>[
+              Feature<LineString>(geometry: LineString.from(routeCoords)),
+            ],
+            color: Literal(c.cyan),
+            width: const Literal(4),
+          ),
+        );
+      }
+    }
+
+    return layers;
+  }
+
+  void _focusPendingRide() {
+    final pending = widget.viewModel.pendingImport;
+    final ctrl = _mapController;
+    if (pending == null || ctrl == null || pending.ride.points.isEmpty) return;
+
+    final pts = pending.ride.points
+        .map((p) => Geographic(lon: p.lng, lat: p.lat))
+        .toList(growable: false);
+    ctrl.animateCamera(
+      CameraUpdate.points(pts, padding: const EdgeInsets.all(64), maxZoom: 15.5),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        widget.viewModel,
+        widget.themeController,
+      ]),
+      builder: (context, _) {
+        final vm = widget.viewModel;
+        final isDark = widget.themeController.isDark;
+        final styleUrl =
+            isDark ? AppConfig.darkMapStyleUrl : AppConfig.lightMapStyleUrl;
+
+        return Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: widget.enableNativeMap
+                  ? MapLibreMap(
+                      options: MapOptions(
+                        style: MapStyle.url(styleUrl),
+                        initCamera: const CameraUpdate.position(
+                          center: Geographic(
+                            lon: AppConfig.defaultLng,
+                            lat: AppConfig.defaultLat,
+                          ),
+                          zoom: AppConfig.defaultZoom,
+                        ),
+                        maxPitch: 45,
+                      ),
+                      onMapCreated: (controller) {
+                        _mapController = controller;
+                      },
+                      layers: _buildMapLayers(c),
+                      children: const <Widget>[
+                        MapScalebar(),
+                        MapCompass(),
+                        MapControlButtons(),
+                      ],
+                    )
+                  : Container(
+                      color: c.canvas,
+                      alignment: Alignment.center,
+                      child: Text(
+                        'Карта Velasso (${isDark ? "Ночь" : "День"})',
+                        style: TextStyle(color: c.mutedInk),
+                      ),
+                    ),
+            ),
+
+            // Top floating HUD: layer toggle + stats + refresh
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 16,
+              child: SafeArea(
+                bottom: false,
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    _LayerSwitchPill(
+                      mode: vm.layerMode,
+                      onChanged: vm.setLayerMode,
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _HudInfoBadge(
+                          icon: Icons.layers_outlined,
+                          label: vm.isLoading
+                              ? 'Обновление...'
+                              : '${vm.territories.length} зон · ${formatArea(vm.visibleAreaM2)}',
+                        ),
+                        const SizedBox(width: 8),
+                        Material(
+                          color: c.surface,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(color: c.border),
+                          ),
+                          child: IconButton(
+                            tooltip: 'Обновить карту',
+                            onPressed: vm.loadTerritories,
+                            icon: const Icon(Icons.refresh),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Cloud config banner if keys were not passed
+            if (!vm.isCloudConfigured)
+              Positioned(
+                top: 76,
+                left: 16,
+                right: 16,
+                child: SafeArea(
+                  child: Card(
+                    color: c.surface,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      child: Text(
+                        'Демо-режим без облака: передайте SUPABASE_URL и SUPABASE_PUBLISHABLE_KEY через scripts/run_web.ps1 для синхронизации с базой.',
+                        style: TextStyle(fontSize: 13, color: c.mutedInk),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            // Bottom action bar & preview sheet
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 16,
+              child: SafeArea(
+                top: false,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        if (vm.errorMessage != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Text(
+                                  vm.errorMessage!,
+                                  style: TextStyle(color: c.heartCoral, fontSize: 13),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (vm.lastSubmission != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _SubmissionBanner(
+                              result: vm.lastSubmission!,
+                              onDismiss: vm.clearPendingImport,
+                            ),
+                          ),
+                        if (vm.selectedTerritory != null && vm.pendingImport == null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _SelectedTerritoryCard(
+                              feature: vm.selectedTerritory!,
+                              onClose: () => vm.selectTerritory(null),
+                            ),
+                          ),
+                        if (vm.pendingImport != null)
+                          _PendingRideSheet(
+                            prepared: vm.pendingImport!,
+                            loopMessage: vm.describePendingLoop(vm.pendingImport!.loopResult),
+                            isSubmitting: vm.isSubmitting,
+                            isAuthenticated: vm.isAuthenticated,
+                            onZoomToLoop: _focusPendingRide,
+                            onCancel: vm.clearPendingImport,
+                            onSubmit: vm.submitPendingImport,
+                          )
+                        else
+                          _ImportActionBar(
+                            onPickFile: () async {
+                              await vm.pickAndParseRideFile();
+                              _focusPendingRide();
+                            },
+                            onLoadDemo: () {
+                              vm.loadSampleCityLoop();
+                              _focusPendingRide();
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _LayerSwitchPill extends StatelessWidget {
+  const _LayerSwitchPill({
+    required this.mode,
+    required this.onChanged,
+  });
+
+  final MapLayerMode mode;
+  final ValueChanged<MapLayerMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.border),
+      ),
+      child: SegmentedButton<MapLayerMode>(
+        showSelectedIcon: false,
+        style: SegmentedButton.styleFrom(
+          selectedBackgroundColor: c.emerald,
+          selectedForegroundColor: Colors.white,
+          backgroundColor: Colors.transparent,
+          foregroundColor: c.ink,
+          side: BorderSide.none,
+          visualDensity: VisualDensity.compact,
+        ),
+        segments: const <ButtonSegment<MapLayerMode>>[
+          ButtonSegment<MapLayerMode>(
+            value: MapLayerMode.players,
+            label: Text('Игроки'),
+            icon: Icon(Icons.directions_bike, size: 16),
+          ),
+          ButtonSegment<MapLayerMode>(
+            value: MapLayerMode.clubs,
+            label: Text('Сообщества'),
+            icon: Icon(Icons.groups_outlined, size: 16),
+          ),
+        ],
+        selected: <MapLayerMode>{mode},
+        onSelectionChanged: (set) => onChanged(set.first),
+      ),
+    );
+  }
+}
+
+class _HudInfoBadge extends StatelessWidget {
+  const _HudInfoBadge({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(icon, size: 16, color: c.emerald),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: VelassoTheme.tabularMetricStyle.copyWith(
+              fontSize: 13,
+              color: c.ink,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ImportActionBar extends StatelessWidget {
+  const _ImportActionBar({
+    required this.onPickFile,
+    required this.onLoadDemo,
+  });
+
+  final VoidCallback onPickFile;
+  final VoidCallback onLoadDemo;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: onPickFile,
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Импорт .FIT / .GPX'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: onLoadDemo,
+              icon: Icon(Icons.route, color: c.cyan),
+              label: const Text('Демо-петля'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PendingRideSheet extends StatelessWidget {
+  const _PendingRideSheet({
+    required this.prepared,
+    required this.loopMessage,
+    required this.isSubmitting,
+    required this.isAuthenticated,
+    required this.onZoomToLoop,
+    required this.onCancel,
+    required this.onSubmit,
+  });
+
+  final ParsedRideWithLoop prepared;
+  final String loopMessage;
+  final bool isSubmitting;
+  final bool isAuthenticated;
+  final VoidCallback onZoomToLoop;
+  final VoidCallback onCancel;
+  final VoidCallback onSubmit;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    final ride = prepared.ride;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    ride.title,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: c.ink,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Показать на карте',
+                  onPressed: onZoomToLoop,
+                  icon: Icon(Icons.center_focus_strong, color: c.cyan),
+                ),
+                IconButton(
+                  tooltip: 'Отмена',
+                  onPressed: onCancel,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${formatDistance(ride.distanceM)} · ${formatDuration(ride.durationSec)} · ${ride.avgSpeedKmh?.toStringAsFixed(1) ?? "0.0"} км/ч'
+              '${ride.avgHr != null ? " · ${ride.avgHr} уд/мин" : ""}',
+              style: VelassoTheme.tabularMetricStyle.copyWith(
+                fontSize: 13,
+                color: c.mutedInk,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.emerald.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                loopMessage,
+                style: TextStyle(
+                  color: c.emerald,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: isSubmitting ? null : onSubmit,
+              icon: isSubmitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.flag_outlined),
+              label: Text(
+                isAuthenticated
+                    ? 'Сохранить заезд и захватить кварталы'
+                    : 'Войдите в «Профиль» для захвата в облаке',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectedTerritoryCard extends StatelessWidget {
+  const _SelectedTerritoryCard({
+    required this.feature,
+    required this.onClose,
+  });
+
+  final TerritoryFeature feature;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    feature.title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: c.ink,
+                    ),
+                  ),
+                  if (feature.subtitle != null)
+                    Text(
+                      feature.subtitle!,
+                      style: TextStyle(fontSize: 13, color: c.mutedInk),
+                    ),
+                ],
+              ),
+            ),
+            Text(
+              formatArea(feature.areaM2),
+              style: VelassoTheme.tabularMetricStyle.copyWith(
+                fontSize: 15,
+                color: c.emerald,
+              ),
+            ),
+            IconButton(
+              onPressed: onClose,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SubmissionBanner extends StatelessWidget {
+  const _SubmissionBanner({
+    required this.result,
+    required this.onDismiss,
+  });
+
+  final RideSubmissionResult result;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    final message = switch (result) {
+      RideDuplicate() => 'Этот файл уже загружен ранее (дубликат отклонён).',
+      RideClaimed(:final capturedAreaM2, :final stolenAreaM2) =>
+        'Захвачено ${formatArea(capturedAreaM2)}'
+        '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!',
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.check_circle, color: c.emerald),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: c.ink,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: onDismiss,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
