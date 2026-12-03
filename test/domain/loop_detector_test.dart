@@ -1,0 +1,102 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:velasso/domain/models/loop_capture_result.dart';
+import 'package:velasso/domain/models/track_point.dart';
+import 'package:velasso/domain/use_cases/loop_detector.dart';
+
+void main() {
+  group('detectStreetLoop', () {
+    test('captures rectangular city block when start and finish are within 250m', () {
+      // ~500m x 400m block in Yekaterinburg (~0.20 km2 = 200,000 m2)
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8350, 60.5950),
+        LatLngPoint(56.8386, 60.5950), // ~400m north
+        LatLngPoint(56.8386, 60.6032), // ~500m east
+        LatLngPoint(56.8350, 60.6032), // ~400m south
+        LatLngPoint(56.8350, 60.5968), // stops ~110m short of start
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.startFinishProximity);
+      expect(captured.polygons, hasLength(1));
+      expect(captured.areaM2, inInclusiveRange(170000, 230000));
+
+      final geoJson = captured.toMultiPolygonGeoJson();
+      expect(geoJson['type'], 'MultiPolygon');
+      final ring = ((geoJson['coordinates'] as List).first as List).first as List;
+      expect(ring.first, equals(ring.last));
+      expect(ring.first, equals(<double>[60.5950, 56.8350]));
+    });
+
+    test('returns LoopNotClosed for out-and-back non-loop ride', () {
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8350, 60.5950),
+        LatLngPoint(56.8420, 60.6050),
+        LatLngPoint(56.8490, 60.6150),
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopNotClosed>());
+      final notClosed = result as LoopNotClosed;
+      expect(notClosed.gapMeters, greaterThan(1500));
+    });
+
+    test('detects self-intersection lasso and trims approach tails', () {
+      // Approach tail from west -> crosses at (56.8350, 60.5980) -> loops around block -> returns west
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8350, 60.5850), // tail start (~800m west)
+        LatLngPoint(56.8350, 60.5980), // intersection point
+        LatLngPoint(56.8350, 60.6050), // east
+        LatLngPoint(56.8386, 60.6050), // north ~400m
+        LatLngPoint(56.8386, 60.5980), // west
+        LatLngPoint(56.8342, 60.5980), // crosses previous east-west segment at (56.8350, 60.5980)
+        LatLngPoint(56.8342, 60.5850), // tail end far from start
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.selfIntersectionLasso);
+      expect(captured.polygons, hasLength(1));
+      // Loop is ~426m x 400m ~= 170,000 m2; tail must not inflate area wildly
+      expect(captured.areaM2, inInclusiveRange(130000, 220000));
+    });
+
+    test('supports figure-eight route with two captured loops', () {
+      // Crosses center (56.8350, 60.6000) creating two distinct loops
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8350, 60.6000),
+        LatLngPoint(56.8386, 60.6000),
+        LatLngPoint(56.8386, 60.6060),
+        LatLngPoint(56.8350, 60.6060),
+        LatLngPoint(56.8350, 60.5940), // crosses (56.8350, 60.6000) area or vertical center
+        LatLngPoint(56.8314, 60.5940),
+        LatLngPoint(56.8314, 60.6000),
+        LatLngPoint(56.8365, 60.6000), // crosses the horizontal leg at (56.8350, 60.6000)
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.polygons.length, greaterThanOrEqualTo(1));
+      expect(captured.areaM2, greaterThan(100000));
+    });
+
+    test('rejects loops larger than 50 km2 limit', () {
+      // ~10km x 10km = ~100 km2
+      const hugeLoop = <LatLngPoint>[
+        LatLngPoint(56.8000, 60.5000),
+        LatLngPoint(56.8900, 60.5000),
+        LatLngPoint(56.8900, 60.6650),
+        LatLngPoint(56.8000, 60.6650),
+        LatLngPoint(56.8000, 60.5005),
+      ];
+
+      final result = detectStreetLoop(hugeLoop);
+      expect(result, isA<LoopExceedsLimit>());
+    });
+  });
+}

@@ -1,0 +1,94 @@
+import 'package:flutter/foundation.dart';
+import 'package:velasso/domain/models/track_point.dart';
+
+enum RideSource {
+  fit('fit'),
+  gpx('gpx'),
+  phoneGps('phone_gps');
+
+  const RideSource(this.dbValue);
+  final String dbValue;
+}
+
+@immutable
+class TelemetrySample {
+  const TelemetrySample({
+    required this.elapsedSec,
+    this.speedKmh,
+    this.hrBpm,
+    this.elevationM,
+    this.powerW,
+    this.cadenceRpm,
+  });
+
+  final int elapsedSec;
+  final double? speedKmh;
+  final int? hrBpm;
+  final double? elevationM;
+  final int? powerW;
+  final int? cadenceRpm;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        't': elapsedSec,
+        if (speedKmh != null) 'spd': double.parse(speedKmh!.toStringAsFixed(1)),
+        if (hrBpm != null) 'hr': hrBpm,
+        if (elevationM != null) 'ele': double.parse(elevationM!.toStringAsFixed(1)),
+        if (powerW != null) 'pwr': powerW,
+        if (cadenceRpm != null) 'cad': cadenceRpm,
+      };
+
+  factory TelemetrySample.fromJson(Map<String, dynamic> json) {
+    return TelemetrySample(
+      elapsedSec: (json['t'] as num?)?.toInt() ?? 0,
+      speedKmh: (json['spd'] as num?)?.toDouble(),
+      hrBpm: (json['hr'] as num?)?.toInt(),
+      elevationM: (json['ele'] as num?)?.toDouble(),
+      powerW: (json['pwr'] as num?)?.toInt(),
+      cadenceRpm: (json['cad'] as num?)?.toInt(),
+    );
+  }
+}
+
+@immutable
+class ParsedRide {
+  const ParsedRide({
+    required this.title,
+    required this.source,
+    required this.fileHash,
+    required this.startedAt,
+    required this.durationSec,
+    required this.distanceM,
+    required this.points,
+    required this.telemetrySamples,
+    this.avgSpeedKmh,
+    this.maxSpeedKmh,
+    this.elevationGainM,
+    this.avgHr,
+    this.maxHr,
+    this.avgPowerW,
+    this.avgCadence,
+  });
+
+  final String title;
+  final RideSource source;
+  final String fileHash;
+  final DateTime startedAt;
+  final int durationSec;
+  final double distanceM;
+  final double? avgSpeedKmh;
+  final double? maxSpeedKmh;
+  final double? elevationGainM;
+  final int? avgHr;
+  final int? maxHr;
+  final int? avgPowerW;
+  final int? avgCadence;
+  final List<TrackPoint> points;
+  final List<TelemetrySample> telemetrySamples;
+
+  Map<String, dynamic> toRouteGeoJson() => <String, dynamic>{
+        'type': 'LineString',
+        'coordinates': points
+            .map((p) => p.point.toGeoJsonCoordinate())
+            .toList(growable: false),
+      };
+}
