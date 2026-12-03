@@ -109,6 +109,8 @@ class VelassoRepository {
   }
 
   Future<List<RideRecord>> fetchMyRides() => _supabase.fetchMyRides();
+  Future<List<BattleEvent>> fetchRecentBattles() =>
+      _supabase.fetchRecentBattles();
   Future<RiderProfile?> fetchCurrentProfile() => _supabase.fetchCurrentProfile();
   Future<List<RiderProfile>> fetchLeaderboard() => _supabase.fetchLeaderboard();
   Future<List<ClubSummary>> fetchClubs() => _supabase.fetchClubs();

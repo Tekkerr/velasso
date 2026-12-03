@@ -96,6 +96,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ],
                   const SizedBox(height: 14),
                   _buildLeaderboardCard(vm, c),
+                  const SizedBox(height: 14),
+                  _buildBattlesCard(vm, c),
                 ],
               ),
             ),
@@ -433,6 +435,62 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 );
               }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBattlesCard(ProfileViewModel vm, VelassoColors c) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Лента захватов',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.ink),
+            ),
+            const SizedBox(height: 10),
+            if (vm.battles.isEmpty)
+              Text(
+                'Пока перехватов нет: загрузите первую петлю поверх чужого квартала, чтобы открыть боевой журнал.',
+                style: TextStyle(fontSize: 13, color: c.mutedInk),
+              )
+            else
+              ...vm.battles.map(
+                (b) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: _parseColor(b.attackerColorHex),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${b.attackerName} отрезал у ${b.victimName} (${b.rideTitle})',
+                          style: TextStyle(fontSize: 13, color: c.ink),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '+${formatArea(b.stolenAreaM2)}',
+                        style: VelassoTheme.tabularMetricStyle.copyWith(
+                          color: c.rivalPurple,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
           ],
         ),
       ),

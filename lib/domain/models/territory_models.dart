@@ -83,6 +83,35 @@ class ClubSummary {
   }
 }
 
+enum TerritoryFreshness { fresh, fading, stale }
+
+({String colorHex, double opacity}) computeTerritoryVisualStyle({
+  required String baseColorHex,
+  required double ageDays,
+}) {
+  if (ageDays <= 14) {
+    return (colorHex: baseColorHex, opacity: 0.36);
+  }
+  if (ageDays > 30) {
+    return (colorHex: '#94A3B8', opacity: 0.16);
+  }
+  final clean = baseColorHex.replaceFirst('#', '');
+  final rgb = clean.length == 6 ? int.tryParse(clean, radix: 16) : null;
+  if (rgb == null) {
+    return (colorHex: '#94A3B8', opacity: 0.24);
+  }
+  final r = (rgb >> 16) & 0xFF;
+  final g = (rgb >> 8) & 0xFF;
+  final b = rgb & 0xFF;
+  final nr = (r * 0.45 + 148 * 0.55).round().clamp(0, 255);
+  final ng = (g * 0.45 + 163 * 0.55).round().clamp(0, 255);
+  final nb = (b * 0.45 + 184 * 0.55).round().clamp(0, 255);
+  final hex =
+      '#${nr.toRadixString(16).padLeft(2, '0')}${ng.toRadixString(16).padLeft(2, '0')}${nb.toRadixString(16).padLeft(2, '0')}'
+          .toUpperCase();
+  return (colorHex: hex, opacity: 0.24);
+}
+
 @immutable
 class TerritoryFeature {
   const TerritoryFeature({
@@ -92,6 +121,7 @@ class TerritoryFeature {
     required this.areaM2,
     required this.polygons,
     this.subtitle,
+    this.ageDays = 0,
   });
 
   final String id;
@@ -101,6 +131,47 @@ class TerritoryFeature {
   /// Polygons rendered for this territory: each polygon is `[outerRing, ...holes]`.
   final List<List<List<LatLngPoint>>> polygons;
   final String? subtitle;
+  final double ageDays;
+
+  TerritoryFreshness get freshness {
+    if (ageDays <= 14) return TerritoryFreshness.fresh;
+    if (ageDays <= 30) return TerritoryFreshness.fading;
+    return TerritoryFreshness.stale;
+  }
+}
+
+@immutable
+class BattleEvent {
+  const BattleEvent({
+    required this.id,
+    required this.attackerName,
+    required this.attackerColorHex,
+    required this.victimName,
+    required this.rideTitle,
+    required this.stolenAreaM2,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String attackerName;
+  final String attackerColorHex;
+  final String victimName;
+  final String rideTitle;
+  final double stolenAreaM2;
+  final DateTime createdAt;
+
+  factory BattleEvent.fromJson(Map<String, dynamic> json) {
+    return BattleEvent(
+      id: json['id'] as String? ?? '',
+      attackerName: json['attacker_name'] as String? ?? 'Райдер',
+      attackerColorHex: json['attacker_color'] as String? ?? '#10B981',
+      victimName: json['victim_name'] as String? ?? 'Соперник',
+      rideTitle: json['ride_title'] as String? ?? 'Заезд',
+      stolenAreaM2: (json['stolen_area_m2'] as num?)?.toDouble() ?? 0,
+      createdAt:
+          DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
+    );
+  }
 }
 
 @immutable

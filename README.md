@@ -9,8 +9,12 @@
 - **Импорт и запись**: загрузка `.FIT` и `.GPX` с велокомпьютеров (на сайте и в Android) плюс встроенный GPS-трекер с экраном велокомпьютера.
 
 ## Стек
-- **Клиент**: Flutter (Android + Web), `maplibre`, `go_router`, `fit_dart_sdk`, `gpx`, `fl_chart`
-- **Бэкенд и геометрия**: Supabase (`PostgreSQL` + `PostGIS`, `Auth`, `Storage`, `RLS`)
+- **Клиент**: Flutter (Android + Web), `maplibre`, `go_router`, `fit_dart_sdk`, `xml`, `fl_chart`
+- **Бэкенд и геометрия**: Supabase (`PostgreSQL` + `PostGIS`, `Edge Functions`, `Auth`, `Storage`, `RLS`)
+
+## Рабочая версия и безопасность
+- **Веб-версия (GitHub Pages)**: https://tekkerr.github.io/velasso/
+- **Архитектура безопасности и антиспама**: [SECURITY.md](SECURITY.md)
 
 ## Локальный запуск
 1. Скопируйте `.env.example` в `.env.local` и укажите `SUPABASE_URL` и `SUPABASE_PUBLISHABLE_KEY`.

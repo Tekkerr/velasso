@@ -35,6 +35,9 @@ class ProfileViewModel extends ChangeNotifier {
   List<ClubSummary> _clubs = const <ClubSummary>[];
   List<ClubSummary> get clubs => _clubs;
 
+  List<BattleEvent> _battles = const <BattleEvent>[];
+  List<BattleEvent> get battles => _battles;
+
   SocialAuthStatus _socialStatus = const SocialAuthStatus();
   SocialAuthStatus get socialStatus => _socialStatus;
 
@@ -72,6 +75,7 @@ class ProfileViewModel extends ChangeNotifier {
       _profile = await _repo.fetchCurrentProfile();
       _leaderboard = await _repo.fetchLeaderboard();
       _clubs = await _repo.fetchClubs();
+      _battles = await _repo.fetchRecentBattles();
       _socialStatus = await _repo.fetchSocialAuthStatus();
     } catch (e) {
       _errorMessage = 'Ошибка загрузки данных профиля: $e';

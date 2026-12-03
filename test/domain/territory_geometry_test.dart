@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velasso/data/services/supabase_service.dart';
+import 'package:velasso/domain/models/territory_models.dart';
 
 void main() {
   group('parseGeoJsonPolygonsWithHoles', () {
@@ -66,6 +67,32 @@ void main() {
       expect(parsed, hasLength(2));
       expect(parsed[0], hasLength(2));
       expect(parsed[1], hasLength(1));
+    });
+  });
+
+  group('computeTerritoryVisualStyle', () {
+    test('keeps vivid color within 14 days, fades between 15 and 30 days, and turns gray after 30 days', () {
+      final fresh = computeTerritoryVisualStyle(
+        baseColorHex: '#059669',
+        ageDays: 3,
+      );
+      expect(fresh.colorHex, '#059669');
+      expect(fresh.opacity, closeTo(0.36, 1e-6));
+
+      final fading = computeTerritoryVisualStyle(
+        baseColorHex: '#059669',
+        ageDays: 20,
+      );
+      expect(fading.colorHex, isNot('#059669'));
+      expect(fading.colorHex, isNot('#94A3B8'));
+      expect(fading.opacity, closeTo(0.24, 1e-6));
+
+      final stale = computeTerritoryVisualStyle(
+        baseColorHex: '#059669',
+        ageDays: 45,
+      );
+      expect(stale.colorHex, '#94A3B8');
+      expect(stale.opacity, closeTo(0.16, 1e-6));
     });
   });
 }

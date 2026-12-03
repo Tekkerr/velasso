@@ -80,6 +80,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     for (final t in territories) {
       byId[t.id] = t;
+      final style = computeTerritoryVisualStyle(
+        baseColorHex: t.colorHex,
+        ageDays: t.ageDays,
+      );
       for (final polyRings in t.polygons) {
         if (polyRings.isEmpty) continue;
         territoryFeatures.add(
@@ -95,7 +99,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ),
             properties: <String, Object?>{
               'territoryId': t.id,
-              'color': t.colorHex,
+              'color': style.colorHex,
+              'opacity': style.opacity,
             },
           ),
         );
@@ -109,7 +114,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           polygons: territoryFeatures,
           color: Expression.get('color')
               .convertToColor(<Expression<Object?>>[Expression.literal(c.emerald)]),
-          opacity: const Literal(0.34),
+          opacity: Expression.get('opacity')
+              .asNumber(<Expression<Object?>>[const Literal(0.34)]),
           outlineColor: Expression.get('color')
               .convertToColor(<Expression<Object?>>[Expression.literal(c.emerald)]),
           onClick: (event) {
@@ -692,6 +698,18 @@ class _SelectedTerritoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
+    final ageInt = feature.ageDays.floor();
+    final freshnessLabel = switch (feature.freshness) {
+      TerritoryFreshness.fresh => 'Активная зона',
+      TerritoryFreshness.fading => 'Остывает ($ageInt дн. без обновления)',
+      TerritoryFreshness.stale => 'Серая зона ($ageInt дн. · легко перехватить)',
+    };
+    final freshnessColor = switch (feature.freshness) {
+      TerritoryFreshness.fresh => c.emerald,
+      TerritoryFreshness.fading => const Color(0xFFD97706),
+      TerritoryFreshness.stale => c.mutedInk,
+    };
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -715,6 +733,14 @@ class _SelectedTerritoryCard extends StatelessWidget {
                       feature.subtitle!,
                       style: TextStyle(fontSize: 13, color: c.mutedInk),
                     ),
+                  Text(
+                    freshnessLabel,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: freshnessColor,
+                    ),
+                  ),
                 ],
               ),
             ),

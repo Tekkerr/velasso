@@ -288,10 +288,24 @@ class SupabaseService {
           colorHex: props['color_hex'] as String? ?? '#10B981',
           areaM2: (props['area_m2'] as num?)?.toDouble() ?? 0,
           polygons: polygons,
+          ageDays: (props['age_days'] as num?)?.toDouble() ?? 0,
         ),
       );
     }
     return result;
+  }
+
+  Future<List<BattleEvent>> fetchRecentBattles({int limit = 15}) async {
+    if (!_initialized) return const <BattleEvent>[];
+    final raw = await _client.rpc(
+      'get_recent_battles',
+      params: <String, dynamic>{'p_limit': limit},
+    );
+    if (raw is! List) return const <BattleEvent>[];
+    return raw
+        .whereType<Map<dynamic, dynamic>>()
+        .map((row) => BattleEvent.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
   }
 
   Future<String?> uploadRawRideFile({
