@@ -126,11 +126,144 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 6),
             Text(
               vm.isCloudConfigured
-                  ? 'Единый аккаунт Velasso: один Email и пароль синхронизируют заезды, цвет кварталов и клуб между сайтом и Android-приложением.'
+                  ? 'Единый аккаунт Velasso: вход через Telegram, Яндекс ID, Google или Email синхронизирует заезды, цвет кварталов и клуб между сайтом и Android.'
                   : 'Для входа запустите приложение с ключами Supabase из .env.local.',
               style: TextStyle(fontSize: 13, color: c.mutedInk),
             ),
             const SizedBox(height: 14),
+            if (vm.isWaitingTelegram) ...<Widget>[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: c.cyan.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: c.cyan.withValues(alpha: 0.35)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: c.cyan,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Ожидаем подтверждение в Telegram...',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: c.ink,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        FilledButton.icon(
+                          onPressed: vm.reopenTelegramBot,
+                          icon: const Icon(Icons.send_rounded, size: 16),
+                          label: const Text('Открыть бота ещё раз'),
+                        ),
+                        OutlinedButton(
+                          onPressed: vm.cancelTelegramLogin,
+                          child: const Text('Отмена'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...<Widget>[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.cyan,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: (!vm.isCloudConfigured || vm.isLoading)
+                    ? null
+                    : vm.startTelegramLogin,
+                icon: const Icon(Icons.send_rounded, size: 18),
+                label: Text(
+                  vm.socialStatus.telegramBotUsername != null
+                      ? 'Войти через Telegram (@${vm.socialStatus.telegramBotUsername})'
+                      : 'Войти через Telegram',
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: (!vm.isCloudConfigured || vm.isLoading)
+                    ? null
+                    : vm.signInWithYandex,
+                icon: Container(
+                  width: 20,
+                  height: 20,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFC3F1D),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Text(
+                    'Я',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                label: const Text('Войти через Яндекс ID'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: (!vm.isCloudConfigured || vm.isLoading)
+                    ? null
+                    : vm.signInWithGoogle,
+                icon: Container(
+                  width: 20,
+                  height: 20,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: c.border),
+                  ),
+                  child: Text(
+                    'G',
+                    style: TextStyle(
+                      color: c.ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                label: const Text('Войти через Google'),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: <Widget>[
+                Expanded(child: Divider(color: c.border)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    'или по Email и паролю',
+                    style: TextStyle(fontSize: 12, color: c.mutedInk),
+                  ),
+                ),
+                Expanded(child: Divider(color: c.border)),
+              ],
+            ),
+            const SizedBox(height: 12),
             if (_isSignUpMode) ...<Widget>[
               TextField(
                 controller: _nameCtrl,

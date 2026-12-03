@@ -131,6 +131,18 @@ class VelassoRepository {
 
   Future<void> signOut() => _supabase.signOut();
 
+  Future<SocialAuthStatus> fetchSocialAuthStatus() =>
+      _supabase.fetchSocialAuthStatus();
+
+  Future<TelegramAuthInit> startTelegramAuth() => _supabase.startTelegramAuth();
+
+  Future<String> pollTelegramAuth(String state) =>
+      _supabase.pollTelegramAuth(state);
+
+  Uri buildYandexAuthUri() => _supabase.buildYandexAuthUri();
+
+  Future<bool> signInWithGoogle() => _supabase.signInWithGoogle();
+
   Future<void> updateProfile({
     required String displayName,
     required String colorHex,

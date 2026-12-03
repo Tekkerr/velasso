@@ -17,6 +17,8 @@ Future<void> main() async {
   final supabaseService = SupabaseService();
   try {
     await supabaseService.initializeIfConfigured();
+    await supabaseService.completePendingRedirectAuthIfAny();
+    supabaseService.startAuthDeepLinkListener();
   } catch (e) {
     debugPrint('Supabase init warning: $e');
   }

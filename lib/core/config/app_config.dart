@@ -8,6 +8,21 @@ class AppConfig {
   static bool get isConfigured =>
       supabaseUrl.isNotEmpty && supabasePublishableKey.isNotEmpty;
 
+  static const String productionWebUrl = 'https://tekkerr.github.io/velasso/';
+  static const String androidAuthRedirectUri = 'velasso://auth-callback';
+
+  static String currentAuthRedirectUri({required bool isWeb}) {
+    if (!isWeb) return androidAuthRedirectUri;
+    final base = Uri.base;
+    if (!base.hasScheme || !(base.scheme == 'http' || base.scheme == 'https')) {
+      return productionWebUrl;
+    }
+    if (base.path.startsWith('/velasso')) {
+      return '${base.origin}/velasso/';
+    }
+    return '${base.origin}/';
+  }
+
   static const String lightMapStyleUrl =
       'https://tiles.openfreemap.org/styles/positron';
   static const String darkMapStyleUrl =

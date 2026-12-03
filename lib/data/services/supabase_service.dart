@@ -1,5 +1,9 @@
-import 'dart:typed_data';
+import 'dart:async';
+import 'dart:convert';
 
+import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:velasso/core/config/app_config.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
@@ -7,8 +11,35 @@ import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 import 'package:velasso/domain/models/track_point.dart';
 
+@immutable
+class SocialAuthStatus {
+  const SocialAuthStatus({
+    this.telegramConfigured = false,
+    this.telegramBotUsername,
+    this.yandexConfigured = false,
+  });
+
+  final bool telegramConfigured;
+  final String? telegramBotUsername;
+  final bool yandexConfigured;
+}
+
+@immutable
+class TelegramAuthInit {
+  const TelegramAuthInit({
+    required this.state,
+    required this.botUrl,
+    required this.deepLink,
+  });
+
+  final String state;
+  final String botUrl;
+  final String deepLink;
+}
+
 class SupabaseService {
   bool _initialized = false;
+  StreamSubscription<Uri>? _deepLinkSub;
 
   bool get isReady => _initialized;
 
@@ -61,6 +92,154 @@ class SupabaseService {
   Future<void> signOut() async {
     if (!_initialized) return;
     await _client.auth.signOut();
+  }
+
+  Future<bool> signInWithGoogle() async {
+    return _client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: AppConfig.currentAuthRedirectUri(isWeb: kIsWeb),
+    );
+  }
+
+  Future<bool> completePendingRedirectAuthIfAny() async {
+    if (!_initialized) return false;
+    return handleIncomingAuthUri(Uri.base);
+  }
+
+  void startAuthDeepLinkListener() {
+    if (kIsWeb || !_initialized || _deepLinkSub != null) return;
+    final appLinks = AppLinks();
+    _deepLinkSub = appLinks.uriLinkStream.listen((uri) async {
+      try {
+        await handleIncomingAuthUri(uri);
+      } catch (e) {
+        debugPrint('Auth deep-link error: $e');
+      }
+    });
+  }
+
+  Future<bool> handleIncomingAuthUri(Uri uri) async {
+    if (!_initialized) return false;
+    final tokenHash = uri.queryParameters['velasso_token_hash']?.trim();
+    if (tokenHash == null || tokenHash.isEmpty) return false;
+    await _client.auth.verifyOTP(
+      type: OtpType.magiclink,
+      tokenHash: tokenHash,
+    );
+    return true;
+  }
+
+  Future<SocialAuthStatus> fetchSocialAuthStatus() async {
+    if (!_initialized) return const SocialAuthStatus();
+
+    var tgOk = false;
+    String? tgBot;
+    var yaOk = false;
+
+    try {
+      final tgResp = await http
+          .get(
+            Uri.parse('${AppConfig.supabaseUrl}/functions/v1/telegram-auth?action=status'),
+            headers: <String, String>{'apikey': AppConfig.supabasePublishableKey},
+          )
+          .timeout(const Duration(seconds: 6));
+      if (tgResp.statusCode == 200) {
+        final data = jsonDecode(tgResp.body) as Map<String, dynamic>;
+        tgOk = data['configured'] == true;
+        tgBot = data['bot_username'] as String?;
+      }
+    } catch (_) {}
+
+    try {
+      final yaResp = await http
+          .get(
+            Uri.parse('${AppConfig.supabaseUrl}/functions/v1/yandex-auth?action=status'),
+            headers: <String, String>{'apikey': AppConfig.supabasePublishableKey},
+          )
+          .timeout(const Duration(seconds: 6));
+      if (yaResp.statusCode == 200) {
+        final data = jsonDecode(yaResp.body) as Map<String, dynamic>;
+        yaOk = data['configured'] == true;
+      }
+    } catch (_) {}
+
+    return SocialAuthStatus(
+      telegramConfigured: tgOk,
+      telegramBotUsername: tgBot,
+      yandexConfigured: yaOk,
+    );
+  }
+
+  Future<TelegramAuthInit> startTelegramAuth() async {
+    if (!_initialized) {
+      throw StateError('Supabase не настроен.');
+    }
+
+    final resp = await http
+        .post(
+          Uri.parse('${AppConfig.supabaseUrl}/functions/v1/telegram-auth?action=init'),
+          headers: <String, String>{
+            'apikey': AppConfig.supabasePublishableKey,
+            'Content-Type': 'application/json',
+          },
+          body: '{}',
+        )
+        .timeout(const Duration(seconds: 12));
+
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200) {
+      throw StateError(
+        data['message'] as String? ?? 'Не удалось запустить вход через Telegram.',
+      );
+    }
+
+    return TelegramAuthInit(
+      state: data['state'] as String,
+      botUrl: data['bot_url'] as String,
+      deepLink: data['deep_link'] as String? ?? data['bot_url'] as String,
+    );
+  }
+
+  Future<String> pollTelegramAuth(String state) async {
+    if (!_initialized) return 'expired';
+
+    final resp = await http
+        .post(
+          Uri.parse('${AppConfig.supabaseUrl}/functions/v1/telegram-auth?action=poll'),
+          headers: <String, String>{
+            'apikey': AppConfig.supabasePublishableKey,
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode(<String, dynamic>{'state': state}),
+        )
+        .timeout(const Duration(seconds: 8));
+
+    if (resp.statusCode != 200) return 'pending';
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final status = data['status'] as String? ?? 'expired';
+
+    if (status == 'completed') {
+      final tokenHash = data['token_hash'] as String?;
+      if (tokenHash != null && tokenHash.isNotEmpty) {
+        await _client.auth.verifyOTP(
+          type: OtpType.magiclink,
+          tokenHash: tokenHash,
+        );
+        return 'completed';
+      }
+      return 'expired';
+    }
+    return status;
+  }
+
+  Uri buildYandexAuthUri() {
+    final redirect = AppConfig.currentAuthRedirectUri(isWeb: kIsWeb);
+    return Uri.parse('${AppConfig.supabaseUrl}/functions/v1/yandex-auth').replace(
+      queryParameters: <String, String>{
+        'action': 'start',
+        'redirect_to': redirect,
+      },
+    );
   }
 
   Future<List<TerritoryFeature>> fetchMapTerritories({
