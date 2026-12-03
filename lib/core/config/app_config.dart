@@ -28,8 +28,10 @@ class AppConfig {
   static const String darkMapStyleUrl =
       'https://tiles.openfreemap.org/styles/dark';
 
-  // Default city center (Yekaterinburg) before GPS fix
-  static const double defaultLat = 56.8389;
-  static const double defaultLng = 60.6057;
-  static const double defaultZoom = 12.2;
+  // Neutral overview center before GPS fix
+  static const double defaultLat = 55.7558;
+  static const double defaultLng = 49.1088;
+  static const double defaultZoom = 4.2;
+
+  static const int territoryFreshnessDays = 14;
 }

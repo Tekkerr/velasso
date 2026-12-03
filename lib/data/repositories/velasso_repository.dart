@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:velasso/data/services/supabase_service.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
@@ -189,31 +187,4 @@ ParsedRideWithLoop _parseRideFileOnWorker(_ParseArgs args) {
     rawBytes: args.bytes,
     fileExtension: ext,
   );
-}
-
-class SampleRideFactory {
-  const SampleRideFactory._();
-
-  /// Generates a realistic closed loop in central Yekaterinburg for instant MVP testing.
-  static Uint8List createCityLoopGpxBytes() {
-    const gpx = '''<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="VelassoSample"
-  xmlns="http://www.topografix.com/GPX/1/1"
-  xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
-  <trk>
-    <name>Центральное кольцо (демо)</name>
-    <trkseg>
-      <trkpt lat="56.8358" lon="60.5975"><ele>242</ele><time>2026-12-03T08:00:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>138</gpxtpx:hr><gpxtpx:cad>82</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-      <trkpt lat="56.8384" lon="60.5978"><ele>247</ele><time>2026-12-03T08:00:50Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>149</gpxtpx:hr><gpxtpx:cad>86</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-      <trkpt lat="56.8412" lon="60.5982"><ele>253</ele><time>2026-12-03T08:01:45Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>160</gpxtpx:hr><gpxtpx:cad>90</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-      <trkpt lat="56.8410" lon="60.6054"><ele>256</ele><time>2026-12-03T08:02:40Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>166</gpxtpx:hr><gpxtpx:cad>91</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-      <trkpt lat="56.8407" lon="60.6132"><ele>251</ele><time>2026-12-03T08:03:40Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>162</gpxtpx:hr><gpxtpx:cad>89</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-      <trkpt lat="56.8364" lon="60.6135"><ele>246</ele><time>2026-12-03T08:04:45Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>158</gpxtpx:hr><gpxtpx:cad>88</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-      <trkpt lat="56.8355" lon="60.6061"><ele>243</ele><time>2026-12-03T08:05:45Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>154</gpxtpx:hr><gpxtpx:cad>87</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-      <trkpt lat="56.8359" lon="60.5985"><ele>242</ele><time>2026-12-03T08:06:40Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>148</gpxtpx:hr><gpxtpx:cad>85</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
-    </trkseg>
-  </trk>
-</gpx>''';
-    return Uint8List.fromList(utf8.encode(gpx));
-  }
 }

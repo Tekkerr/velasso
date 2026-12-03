@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre/maplibre.dart';
@@ -31,6 +32,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   MapController? _mapController;
   Timer? _cameraDebounce;
   bool _isAppPaused = false;
+  bool _hasUserLocation = false;
 
   @override
   void initState() {
@@ -123,7 +125,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     final pending = widget.viewModel.pendingImport;
     if (pending != null) {
-      if (pending.loopResult case final LoopCaptured captured) {
+      final isArchival = widget.viewModel.isRideArchival(pending.ride.startedAt);
+      if (pending.loopResult case final LoopCaptured captured when !isArchival) {
         final previewPolys = captured.polygons
             .map(
               (ring) => Feature<Polygon>(
@@ -178,6 +181,66 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _trySilentAutoLocate() async {
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.whileInUse ||
+          perm == LocationPermission.always) {
+        await _centerOnCurrentPosition(zoom: 12.6);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _locateUser() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Разрешите доступ к геолокации в браузере или настройках телефона.',
+            ),
+          ),
+        );
+        return;
+      }
+      await _centerOnCurrentPosition(zoom: 13.0);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось определить местоположение.')),
+      );
+    }
+  }
+
+  Future<void> _centerOnCurrentPosition({required double zoom}) async {
+    final pos = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.medium,
+        timeLimit: Duration(seconds: 8),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _hasUserLocation = true);
+    await _mapController?.animateCamera(
+      CameraUpdate.position(
+        center: Geographic(lon: pos.longitude, lat: pos.latitude),
+        zoom: zoom,
+      ),
+    );
+    await widget.viewModel.loadTerritories(
+      minLng: pos.longitude - 0.15,
+      minLat: pos.latitude - 0.12,
+      maxLng: pos.longitude + 0.15,
+      maxLat: pos.latitude + 0.12,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
@@ -212,6 +275,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       ),
                       onMapCreated: (controller) {
                         _mapController = controller;
+                        _trySilentAutoLocate();
                       },
                       onCameraMoveEnd: (_) => _onCameraMoveEnd(),
                       layers: _buildMapLayers(c),
@@ -243,6 +307,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           padding: const EdgeInsets.only(right: 16),
                           backgroundColor: c.surface,
                           iconColor: c.ink,
+                          tracking: _hasUserLocation
+                              ? UserLocationTracking.position
+                              : UserLocationTracking.none,
+                          onTrackingPressed: _locateUser,
                         ),
                       ],
                     )
@@ -355,6 +423,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             padding: const EdgeInsets.only(bottom: 8),
                             child: _SubmissionBanner(
                               result: vm.lastSubmission!,
+                              onOpenRides: () => context.go('/rides'),
                               onDismiss: vm.clearPendingImport,
                             ),
                           ),
@@ -369,7 +438,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         if (vm.pendingImport != null)
                           _PendingRideSheet(
                             prepared: vm.pendingImport!,
-                            loopMessage: vm.describePendingLoop(vm.pendingImport!.loopResult),
+                            loopMessage: vm.describePendingImport(vm.pendingImport!),
+                            isArchival: vm.isRideArchival(vm.pendingImport!.ride.startedAt),
                             isSubmitting: vm.isSubmitting,
                             isAuthenticated: vm.isAuthenticated,
                             onZoomToLoop: _focusPendingRide,
@@ -382,10 +452,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           _ImportActionBar(
                             onPickFile: () async {
                               await vm.pickAndParseRideFile();
-                              _focusPendingRide();
-                            },
-                            onLoadDemo: () {
-                              vm.loadSampleCityLoop();
                               _focusPendingRide();
                             },
                           ),
@@ -485,36 +551,22 @@ class _HudInfoBadge extends StatelessWidget {
 }
 
 class _ImportActionBar extends StatelessWidget {
-  const _ImportActionBar({
-    required this.onPickFile,
-    required this.onLoadDemo,
-  });
+  const _ImportActionBar({required this.onPickFile});
 
   final VoidCallback onPickFile;
-  final VoidCallback onLoadDemo;
 
   @override
   Widget build(BuildContext context) {
-    final c = context.velasso;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(10),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: onPickFile,
-                icon: const Icon(Icons.upload_file),
-                label: const Text('Импорт .FIT / .GPX'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: onLoadDemo,
-              icon: Icon(Icons.route, color: c.cyan),
-              label: const Text('Демо-петля'),
-            ),
-          ],
+        child: SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: onPickFile,
+            icon: const Icon(Icons.upload_file),
+            label: const Text('Импорт .FIT / .GPX'),
+          ),
         ),
       ),
     );
@@ -525,6 +577,7 @@ class _PendingRideSheet extends StatelessWidget {
   const _PendingRideSheet({
     required this.prepared,
     required this.loopMessage,
+    required this.isArchival,
     required this.isSubmitting,
     required this.isAuthenticated,
     required this.onZoomToLoop,
@@ -534,6 +587,7 @@ class _PendingRideSheet extends StatelessWidget {
 
   final ParsedRideWithLoop prepared;
   final String loopMessage;
+  final bool isArchival;
   final bool isSubmitting;
   final bool isAuthenticated;
   final VoidCallback onZoomToLoop;
@@ -544,6 +598,7 @@ class _PendingRideSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.velasso;
     final ride = prepared.ride;
+    final noticeColor = isArchival ? const Color(0xFFD97706) : c.emerald;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -588,13 +643,13 @@ class _PendingRideSheet extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: c.emerald.withValues(alpha: 0.1),
+                color: noticeColor.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
                 loopMessage,
                 style: TextStyle(
-                  color: c.emerald,
+                  color: noticeColor,
                   fontWeight: FontWeight.w600,
                   fontSize: 13,
                 ),
@@ -609,11 +664,13 @@ class _PendingRideSheet extends StatelessWidget {
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
-                  : const Icon(Icons.flag_outlined),
+                  : Icon(isArchival ? Icons.history : Icons.flag_outlined),
               label: Text(
-                isAuthenticated
-                    ? 'Сохранить заезд и захватить кварталы'
-                    : 'Войдите в «Профиль» для захвата в облаке',
+                !isAuthenticated
+                    ? 'Войдите в «Профиль» для захвата в облаке'
+                    : (isArchival
+                        ? 'Сохранить в историю заездов'
+                        : 'Сохранить заезд и захватить кварталы'),
               ),
             ),
           ],
@@ -682,10 +739,12 @@ class _SelectedTerritoryCard extends StatelessWidget {
 class _SubmissionBanner extends StatelessWidget {
   const _SubmissionBanner({
     required this.result,
+    required this.onOpenRides,
     required this.onDismiss,
   });
 
   final RideSubmissionResult result;
+  final VoidCallback onOpenRides;
   final VoidCallback onDismiss;
 
   @override
@@ -693,9 +752,13 @@ class _SubmissionBanner extends StatelessWidget {
     final c = context.velasso;
     final message = switch (result) {
       RideDuplicate() => 'Этот файл уже загружен ранее (дубликат отклонён).',
-      RideClaimed(:final capturedAreaM2, :final stolenAreaM2) =>
-        'Захвачено ${formatArea(capturedAreaM2)}'
-        '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!',
+      RideClaimed(:final archiveOnly, :final capturedAreaM2, :final stolenAreaM2) =>
+        archiveOnly
+            ? 'Архивный заезд сохранён в историю (без захвата территории).'
+            : (capturedAreaM2 > 0
+                ? 'Захвачено ${formatArea(capturedAreaM2)}'
+                    '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!'
+                : 'Заезд сохранён в историю.'),
     };
     return Card(
       child: Padding(
@@ -713,6 +776,10 @@ class _SubmissionBanner extends StatelessWidget {
                   fontSize: 13,
                 ),
               ),
+            ),
+            TextButton(
+              onPressed: onOpenRides,
+              child: const Text('В Заезды'),
             ),
             IconButton(
               onPressed: onDismiss,

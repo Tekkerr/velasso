@@ -48,24 +48,36 @@ class _RidesScreenState extends State<RidesScreen> {
             return const Center(child: CircularProgressIndicator());
           }
           if (vm.rides.isEmpty) {
+            final authed = vm.isAuthenticated;
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      'Пока нет загруженных тренировок. Импортируйте .FIT или .GPX на вкладке «Карта».',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: c.mutedInk),
-                    ),
-                    const SizedBox(height: 14),
-                    FilledButton.icon(
-                      onPressed: () => context.go('/map'),
-                      icon: const Icon(Icons.upload_file),
-                      label: const Text('Перейти к загрузке трека'),
-                    ),
-                  ],
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        authed ? Icons.route_outlined : Icons.lock_outline,
+                        size: 42,
+                        color: c.mutedInk,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        authed
+                            ? 'Пока нет сохранённых тренировок. Загрузите свой .FIT или .GPX на вкладке «Карта».'
+                            : 'Войдите через Telegram, чтобы сохранять свои .FIT / .GPX заезды и смотреть подробную телеметрию.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: c.mutedInk, fontSize: 14),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: () => context.go(authed ? '/map' : '/profile'),
+                        icon: Icon(authed ? Icons.upload_file : Icons.send_rounded),
+                        label: Text(authed ? 'Импортировать .FIT / .GPX' : 'Войти через Telegram'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -89,10 +101,7 @@ class _RidesScreenState extends State<RidesScreen> {
                     const VerticalDivider(width: 1),
                     Expanded(
                       child: vm.selected != null
-                          ? _RideDetailPane(
-                              ride: vm.selected!,
-                              isDemo: vm.isShowingDemoRide,
-                            )
+                          ? _RideDetailPane(ride: vm.selected!)
                           : const SizedBox.shrink(),
                     ),
                   ],
@@ -108,10 +117,7 @@ class _RidesScreenState extends State<RidesScreen> {
                     MaterialPageRoute<void>(
                       builder: (_) => Scaffold(
                         appBar: AppBar(title: Text(ride.title)),
-                        body: _RideDetailPane(
-                          ride: ride,
-                          isDemo: vm.isShowingDemoRide,
-                        ),
+                        body: _RideDetailPane(ride: ride),
                       ),
                     ),
                   );
@@ -221,10 +227,9 @@ class _RidesList extends StatelessWidget {
 }
 
 class _RideDetailPane extends StatelessWidget {
-  const _RideDetailPane({required this.ride, required this.isDemo});
+  const _RideDetailPane({required this.ride});
 
   final RideRecord ride;
-  final bool isDemo;
 
   String _formatRideDate(DateTime dt) {
     final local = dt.toLocal();
@@ -316,34 +321,6 @@ class _RideDetailPane extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: <Widget>[
-            if (isDemo)
-              Container(
-                margin: const EdgeInsets.only(bottom: 14),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: c.cyan.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: c.cyan.withValues(alpha: 0.28)),
-                ),
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  alignment: WrapAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(
-                      'Демо-пример телеметрии. После входа и загрузки .FIT / .GPX здесь появятся ваши реальные заезды.',
-                      style: TextStyle(fontSize: 13, color: c.ink),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => context.go('/map'),
-                      icon: const Icon(Icons.upload_file, size: 16),
-                      label: const Text('Загрузить трек'),
-                    ),
-                  ],
-                ),
-              ),
-
             // Hero ride summary & territory capture card
             Card(
               child: Padding(

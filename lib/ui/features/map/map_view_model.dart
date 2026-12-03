@@ -22,10 +22,10 @@ class MapViewModel extends ChangeNotifier {
   final VoidCallback? onRideSubmitted;
   StreamSubscription<dynamic>? _authSub;
 
-  double _lastMinLng = AppConfig.defaultLng - 0.35;
-  double _lastMinLat = AppConfig.defaultLat - 0.25;
-  double _lastMaxLng = AppConfig.defaultLng + 0.35;
-  double _lastMaxLat = AppConfig.defaultLat + 0.25;
+  double _lastMinLng = 25.0;
+  double _lastMinLat = 41.0;
+  double _lastMaxLng = 95.0;
+  double _lastMaxLat = 68.0;
 
   @override
   void dispose() {
@@ -136,22 +136,6 @@ class MapViewModel extends ChangeNotifier {
     }
   }
 
-  void loadSampleCityLoop() {
-    _errorMessage = null;
-    _lastSubmission = null;
-    try {
-      final bytes = SampleRideFactory.createCityLoopGpxBytes();
-      _pendingImport = _repo.parseRideFile(
-        bytes: bytes,
-        fileName: 'central_loop_demo.gpx',
-      );
-      notifyListeners();
-    } catch (e) {
-      _errorMessage = e.toString();
-      notifyListeners();
-    }
-  }
-
   void setPendingRide(ParsedRideWithLoop prepared) {
     _pendingImport = prepared;
     _lastSubmission = null;
@@ -209,6 +193,18 @@ class MapViewModel extends ChangeNotifier {
       _isSubmitting = false;
       notifyListeners();
     }
+  }
+
+  bool isRideArchival(DateTime startedAt) {
+    return DateTime.now().toUtc().difference(startedAt.toUtc()).inDays >
+        AppConfig.territoryFreshnessDays;
+  }
+
+  String describePendingImport(ParsedRideWithLoop prepared) {
+    if (isRideArchival(prepared.ride.startedAt)) {
+      return 'Архивный заезд (старше ${AppConfig.territoryFreshnessDays} дней): сохранится в «Заезды» с телеметрией, но территорию захватывают только свежие заезды.';
+    }
+    return describePendingLoop(prepared.loopResult);
   }
 
   String describePendingLoop(LoopCaptureResult loop) {

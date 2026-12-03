@@ -362,6 +362,7 @@ class SupabaseService {
       capturedAreaM2: capturedAreaM2,
       stolenAreaM2: stolenAreaM2,
       totalAreaM2: (map['total_area_m2'] as num?)?.toDouble() ?? 0,
+      archiveOnly: map['archive_only'] == true,
     );
   }
 

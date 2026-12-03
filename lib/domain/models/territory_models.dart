@@ -196,9 +196,11 @@ final class RideClaimed extends RideSubmissionResult {
     required super.capturedAreaM2,
     required super.stolenAreaM2,
     required this.totalAreaM2,
+    this.archiveOnly = false,
   });
 
   final double totalAreaM2;
+  final bool archiveOnly;
 }
 
 final class RideDuplicate extends RideSubmissionResult {
