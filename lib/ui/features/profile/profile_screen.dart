@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:velasso/core/utils/formatters.dart';
 import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/domain/use_cases/bike_anti_cheat.dart';
 import 'package:velasso/ui/core/velasso_theme.dart';
 import 'package:velasso/ui/features/profile/profile_view_model.dart';
 
@@ -19,6 +20,7 @@ enum _TournamentSortColumn {
 
 enum _AdminRideFilter {
   all('Все'),
+  pendingReview('На проверке'),
   closed('С захватом'),
   open('Незамкнутые'),
   archived('Архив');
@@ -886,7 +888,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final filteredRides = (data?.rides ?? const <AdminRideItem>[]).where((r) {
       return switch (_adminFilter) {
         _AdminRideFilter.all => true,
-        _AdminRideFilter.closed => !r.isArchived && r.capturedAreaM2 > 0,
+        _AdminRideFilter.pendingReview =>
+          !r.isArchived && r.moderationStatus == 'manual_review',
+        _AdminRideFilter.closed =>
+          !r.isArchived &&
+              r.moderationStatus == 'approved' &&
+              r.capturedAreaM2 > 0,
         _AdminRideFilter.open => !r.isArchived && r.capturedAreaM2 <= 0,
         _AdminRideFilter.archived => r.isArchived,
       };
@@ -953,7 +960,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 runSpacing: 8,
                 children: <Widget>[
                   _AdminStatChip(label: 'Игроков', value: '${data.totalUsers}', color: c.ink),
-                  _AdminStatChip(label: 'Замкнутых ≤300м', value: '${data.closedRides}', color: c.emerald),
+                  _AdminStatChip(
+                    label: 'На проверке',
+                    value: '${data.pendingReviewRides}',
+                    color: const Color(0xFFD97706),
+                  ),
+                  _AdminStatChip(label: 'Одобрено с зоной', value: '${data.closedRides}', color: c.emerald),
                   _AdminStatChip(label: 'Незамкнутых', value: '${data.openRides}', color: c.cyan),
                   _AdminStatChip(label: 'Архив', value: '${data.archivedRides}', color: c.mutedInk),
                   _AdminStatChip(label: 'Активных зон', value: '${data.activeTerritories}', color: c.rivalPurple),
@@ -966,7 +978,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 children: _AdminRideFilter.values
                     .map(
                       (f) => ChoiceChip(
-                        label: Text(f.label),
+                        label: Text(
+                          f == _AdminRideFilter.pendingReview &&
+                                  data.pendingReviewRides > 0
+                              ? 'На проверке (${data.pendingReviewRides})'
+                              : f.label,
+                        ),
                         selected: _adminFilter == f,
                         visualDensity: VisualDensity.compact,
                         onSelected: (_) => setState(() => _adminFilter = f),
@@ -986,12 +1003,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: DataTable(
                     headingRowHeight: 36,
                     dataRowMinHeight: 46,
-                    dataRowMaxHeight: 54,
+                    dataRowMaxHeight: 72,
                     columnSpacing: 14,
                     horizontalMargin: 8,
                     columns: const <DataColumn>[
                       DataColumn(label: Text('Участник')),
-                      DataColumn(label: Text('Заезд')),
+                      DataColumn(label: Text('Заезд / Античит')),
                       DataColumn(label: Text('Дист.'), numeric: true),
                       DataColumn(label: Text('Разрыв'), numeric: true),
                       DataColumn(label: Text('Зона'), numeric: true),
@@ -999,6 +1016,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                     rows: filteredRides.take(50).map((r) {
                       final isOpenGap = r.startFinishGapM > 300;
+                      final isPending = !r.isArchived && r.moderationStatus == 'manual_review';
+                      final isRejected = !r.isArchived && r.moderationStatus == 'rejected';
                       return DataRow(
                         cells: <DataCell>[
                           DataCell(
@@ -1018,12 +1037,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                           ),
                           DataCell(
-                            Text(
-                              r.title,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: r.isArchived ? c.mutedInk : c.ink,
-                              ),
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  r.title,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isPending ? FontWeight.w700 : FontWeight.w500,
+                                    color: r.isArchived ? c.mutedInk : c.ink,
+                                  ),
+                                ),
+                                if (r.antiCheatFlags.isNotEmpty || isPending || isRejected)
+                                  Text(
+                                    '${isPending ? "НА ПРОВЕРКЕ" : (isRejected ? "ОТКЛОНЁН" : "Сигнал")}'
+                                    '${r.antiCheatScore > 0 ? " (${r.antiCheatScore})" : ""}'
+                                    '${r.antiCheatFlags.isNotEmpty ? ": ${r.antiCheatFlags.take(2).map(describeBikeAntiCheatFlag).join(", ")}" : ""}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: isRejected
+                                          ? c.heartCoral
+                                          : const Color(0xFFD97706),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                           DataCell(
@@ -1046,7 +1087,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               r.capturedAreaM2 > 0 ? formatArea(r.capturedAreaM2) : '—',
                               style: VelassoTheme.tabularMetricStyle.copyWith(
                                 fontSize: 12,
-                                color: r.capturedAreaM2 > 0 ? c.emerald : c.mutedInk,
+                                color: isPending
+                                    ? const Color(0xFFD97706)
+                                    : (r.capturedAreaM2 > 0 ? c.emerald : c.mutedInk),
                               ),
                             ),
                           ),
@@ -1062,9 +1105,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                         widget.onInspectRider!(r.userId, rideId: r.id),
                                     icon: Icon(Icons.map_outlined, size: 18, color: c.cyan),
                                   ),
-                                if (!r.isArchived && r.capturedAreaM2 > 0)
+                                if (isPending)
                                   IconButton(
-                                    tooltip: 'Снять захват зоны',
+                                    tooltip: 'Одобрить захват территории',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: vm.isModerating
+                                        ? null
+                                        : () => vm.moderateRide(
+                                              rideId: r.id,
+                                              action: 'approve_ride',
+                                            ),
+                                    icon: Icon(Icons.verified_outlined, size: 18, color: c.emerald),
+                                  ),
+                                if (!r.isArchived && (r.capturedAreaM2 > 0 || isPending))
+                                  IconButton(
+                                    tooltip: 'Отклонить / снять захват зоны',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: vm.isModerating
                                         ? null

@@ -161,5 +161,64 @@ void main() {
       final result = detectStreetLoop(route);
       expect(result, isA<LoopNotClosed>());
     });
+
+    test('auto-trims approach and exit tails when rider completes a park loop mid-ride', () {
+      // Home (2.2 km west) -> park entrance (56.8350, 60.5950) -> 400m x 500m loop ->
+      // back through park entrance -> rides 2.4 km south-east to a cafe.
+      // Start-to-finish gap is ~3.8 km (> 55% of total distance), so full route is open.
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8350, 60.5580), // home ~2.25 km west
+        LatLngPoint(56.8350, 60.5760),
+        LatLngPoint(56.8350, 60.5950), // park loop start
+        LatLngPoint(56.8386, 60.5950), // ~400m north
+        LatLngPoint(56.8386, 60.6032), // ~500m east
+        LatLngPoint(56.8350, 60.6032), // ~400m south
+        LatLngPoint(56.8350, 60.5952), // closes park loop within ~12m
+        LatLngPoint(56.8240, 60.6100), // rides away SE
+        LatLngPoint(56.8150, 60.6220), // finishes ~2.8 km SE from park
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.tailTrimmedLoop);
+      expect(captured.polygons, hasLength(1));
+      expect(hasSelfIntersections(captured.polygons.first), isFalse);
+      expect(captured.areaM2, inInclusiveRange(170000, 235000));
+      expect(captured.trimmedStartMeters, greaterThan(1800));
+      expect(captured.trimmedEndMeters, greaterThan(2000));
+    });
+
+    test('auto-trims P-shaped ride (long approach stem + closed loop without riding back)', () {
+      const route = <LatLngPoint>[
+        LatLngPoint(56.8100, 60.5950), // ~2.8 km south approach
+        LatLngPoint(56.8220, 60.5950),
+        LatLngPoint(56.8350, 60.5950), // enters loop
+        LatLngPoint(56.8386, 60.5950),
+        LatLngPoint(56.8386, 60.6032),
+        LatLngPoint(56.8350, 60.6032),
+        LatLngPoint(56.8350, 60.5965), // finishes ~90m from loop entrance
+      ];
+
+      final result = detectStreetLoop(route);
+      expect(result, isA<LoopCaptured>());
+      final captured = result as LoopCaptured;
+      expect(captured.reason, LoopClosureReason.tailTrimmedLoop);
+      expect(captured.areaM2, inInclusiveRange(170000, 235000));
+      expect(captured.trimmedStartMeters, greaterThan(2200));
+    });
+
+    test('does not hallucinate trimmed loop on multi-turn L/Z one-way commute', () {
+      const zigZagCommute = <LatLngPoint>[
+        LatLngPoint(56.8200, 60.5600),
+        LatLngPoint(56.8300, 60.5600),
+        LatLngPoint(56.8300, 60.5800),
+        LatLngPoint(56.8420, 60.5800),
+        LatLngPoint(56.8420, 60.6050),
+      ];
+
+      final result = detectStreetLoop(zigZagCommute);
+      expect(result, isA<LoopNotClosed>());
+    });
   });
 }

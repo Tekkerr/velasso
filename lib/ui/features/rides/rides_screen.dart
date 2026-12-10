@@ -285,7 +285,23 @@ class _RidesList extends StatelessWidget {
                             color: c.mutedInk,
                           ),
                         ),
-                        if (r.capturedAreaM2 > 0) ...<Widget>[
+                        if (r.moderationStatus == 'manual_review') ...<Widget>[
+                          const SizedBox(height: 4),
+                          Text(
+                            'На проверке модератора'
+                            '${r.capturedAreaM2 > 0 ? " (${formatArea(r.capturedAreaM2)})" : ""}',
+                            style: VelassoTheme.tabularMetricStyle.copyWith(
+                              fontSize: 12,
+                              color: const Color(0xFFD97706),
+                            ),
+                          ),
+                        ] else if (r.moderationStatus == 'rejected') ...<Widget>[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Без захвата территории (античит)',
+                            style: TextStyle(fontSize: 11, color: c.heartCoral),
+                          ),
+                        ] else if (r.capturedAreaM2 > 0) ...<Widget>[
                           const SizedBox(height: 4),
                           Text(
                             '+${formatArea(r.capturedAreaM2)}'

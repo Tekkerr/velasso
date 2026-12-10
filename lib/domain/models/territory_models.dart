@@ -207,6 +207,9 @@ class RideRecord {
     required this.capturedAreaM2,
     required this.stolenAreaM2,
     required this.telemetrySamples,
+    this.moderationStatus = 'approved',
+    this.antiCheatScore = 0,
+    this.antiCheatFlags = const <String>[],
     this.avgSpeedKmh,
     this.maxSpeedKmh,
     this.elevationGainM,
@@ -228,6 +231,9 @@ class RideRecord {
   final double distanceM;
   final double capturedAreaM2;
   final double stolenAreaM2;
+  final String moderationStatus;
+  final int antiCheatScore;
+  final List<String> antiCheatFlags;
   final double? avgSpeedKmh;
   final double? maxSpeedKmh;
   final double? elevationGainM;
@@ -256,6 +262,11 @@ class RideRecord {
         }
       }
     }
+    final rawFlags = json['anti_cheat_flags'];
+    final flags = rawFlags is List
+        ? rawFlags.map((e) => '$e').toList(growable: false)
+        : const <String>[];
+
     return RideRecord(
       id: json['id'] as String,
       userId: json['user_id'] as String,
@@ -266,6 +277,9 @@ class RideRecord {
       distanceM: (json['distance_m'] as num?)?.toDouble() ?? 0,
       capturedAreaM2: (json['captured_area_m2'] as num?)?.toDouble() ?? 0,
       stolenAreaM2: (json['stolen_area_m2'] as num?)?.toDouble() ?? 0,
+      moderationStatus: json['moderation_status'] as String? ?? 'approved',
+      antiCheatScore: (json['anti_cheat_score'] as num?)?.toInt() ?? 0,
+      antiCheatFlags: flags,
       avgSpeedKmh: (json['avg_speed_kmh'] as num?)?.toDouble(),
       maxSpeedKmh: (json['max_speed_kmh'] as num?)?.toDouble(),
       elevationGainM: (json['elevation_gain_m'] as num?)?.toDouble(),
@@ -300,17 +314,23 @@ final class RideClaimed extends RideSubmissionResult {
     required super.capturedAreaM2,
     required super.stolenAreaM2,
     required this.totalAreaM2,
+    this.pendingAreaM2 = 0,
     this.effectiveGainM2 = 0,
     this.sharedWithCount = 0,
     this.blockedByNewer = false,
     this.archiveOnly = false,
+    this.moderationStatus = 'approved',
+    this.antiCheatFlags = const <String>[],
   });
 
   final double totalAreaM2;
+  final double pendingAreaM2;
   final double effectiveGainM2;
   final int sharedWithCount;
   final bool blockedByNewer;
   final bool archiveOnly;
+  final String moderationStatus;
+  final List<String> antiCheatFlags;
 }
 
 @immutable
@@ -548,6 +568,13 @@ class AdminRideItem {
     required this.isArchived,
     this.isQa = false,
     this.avgSpeedKmh,
+    this.maxSpeedKmh,
+    this.elevationGainM,
+    this.moderationStatus = 'approved',
+    this.antiCheatScore = 0,
+    this.antiCheatFlags = const <String>[],
+    this.isMocked = false,
+    this.creatorDevice,
   });
 
   final String id;
@@ -561,13 +588,24 @@ class AdminRideItem {
   final int durationSec;
   final double distanceM;
   final double? avgSpeedKmh;
+  final double? maxSpeedKmh;
+  final double? elevationGainM;
   final double capturedAreaM2;
   final double stolenAreaM2;
   final double startFinishGapM;
   final bool isArchived;
   final bool isQa;
+  final String moderationStatus;
+  final int antiCheatScore;
+  final List<String> antiCheatFlags;
+  final bool isMocked;
+  final String? creatorDevice;
 
   factory AdminRideItem.fromJson(Map<String, dynamic> json) {
+    final rawFlags = json['anti_cheat_flags'];
+    final flags = rawFlags is List
+        ? rawFlags.map((e) => '$e').toList(growable: false)
+        : const <String>[];
     return AdminRideItem(
       id: json['id'] as String? ?? '',
       userId: json['user_id'] as String? ?? '',
@@ -581,11 +619,18 @@ class AdminRideItem {
       durationSec: (json['duration_sec'] as num?)?.toInt() ?? 0,
       distanceM: (json['distance_m'] as num?)?.toDouble() ?? 0,
       avgSpeedKmh: (json['avg_speed_kmh'] as num?)?.toDouble(),
+      maxSpeedKmh: (json['max_speed_kmh'] as num?)?.toDouble(),
+      elevationGainM: (json['elevation_gain_m'] as num?)?.toDouble(),
       capturedAreaM2: (json['captured_area_m2'] as num?)?.toDouble() ?? 0,
       stolenAreaM2: (json['stolen_area_m2'] as num?)?.toDouble() ?? 0,
       startFinishGapM: (json['start_finish_gap_m'] as num?)?.toDouble() ?? 0,
       isArchived: json['is_archived'] == true,
       isQa: json['is_qa'] == true,
+      moderationStatus: json['moderation_status'] as String? ?? 'approved',
+      antiCheatScore: (json['anti_cheat_score'] as num?)?.toInt() ?? 0,
+      antiCheatFlags: flags,
+      isMocked: json['is_mocked'] == true,
+      creatorDevice: json['creator_device'] as String?,
     );
   }
 }
@@ -600,6 +645,7 @@ class AdminDashboardData {
     required this.archivedRides,
     required this.activeTerritories,
     required this.rides,
+    this.pendingReviewRides = 0,
     this.qaActiveRides = 0,
   });
 
@@ -607,6 +653,7 @@ class AdminDashboardData {
   final int totalRides;
   final int closedRides;
   final int openRides;
+  final int pendingReviewRides;
   final int archivedRides;
   final int activeTerritories;
   final int qaActiveRides;
@@ -630,12 +677,53 @@ class AdminDashboardData {
       totalRides: (stats['total_rides'] as num?)?.toInt() ?? 0,
       closedRides: (stats['closed_rides'] as num?)?.toInt() ?? 0,
       openRides: (stats['open_rides'] as num?)?.toInt() ?? 0,
+      pendingReviewRides: (stats['pending_review_rides'] as num?)?.toInt() ?? 0,
       archivedRides: (stats['archived_rides'] as num?)?.toInt() ?? 0,
       activeTerritories: (stats['active_territories'] as num?)?.toInt() ?? 0,
       qaActiveRides: (stats['qa_active_rides'] as num?)?.toInt() ?? 0,
       rides: rides,
     );
   }
+}
+
+@immutable
+class ReclaimTarget {
+  const ReclaimTarget({
+    required this.rivalUserId,
+    required this.rivalDisplayName,
+    required this.rivalUsername,
+    required this.rivalColorHex,
+    required this.lostAreaM2,
+    required this.centerLat,
+    required this.centerLng,
+    required this.polygons,
+  });
+
+  final String rivalUserId;
+  final String rivalDisplayName;
+  final String rivalUsername;
+  final String rivalColorHex;
+  final double lostAreaM2;
+  final double centerLat;
+  final double centerLng;
+  final List<List<List<LatLngPoint>>> polygons;
+}
+
+@immutable
+class AreaKingSummary {
+  const AreaKingSummary({
+    required this.id,
+    required this.title,
+    required this.colorHex,
+    required this.areaM2,
+    required this.sharePercent,
+  });
+
+  final String id;
+  final String title;
+  final String colorHex;
+  final double areaM2;
+  final int sharePercent;
 }
 
 @immutable

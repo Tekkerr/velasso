@@ -117,6 +117,8 @@ class VelassoRepository {
   }
 
   Future<List<RideRecord>> fetchMyRides() => _supabase.fetchMyRides();
+  Future<List<ReclaimTarget>> fetchMyReclaimTargets() =>
+      _supabase.fetchMyReclaimTargets();
   Future<void> deleteRide(String rideId) => _supabase.deleteRide(rideId);
   Future<RiderShowcase?> fetchRiderShowcase(String userId) =>
       _supabase.fetchRiderShowcase(userId);

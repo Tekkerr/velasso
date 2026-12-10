@@ -40,6 +40,12 @@ class TrackPoint {
     this.heartRateBpm,
     this.powerW,
     this.cadenceRpm,
+    this.horizontalAccuracyM,
+    this.verticalAccuracyM,
+    this.speedAccuracyMs,
+    this.headingDeg,
+    this.isMocked = false,
+    this.isPauseBoundary = false,
   });
 
   final double lat;
@@ -50,6 +56,46 @@ class TrackPoint {
   final int? heartRateBpm;
   final int? powerW;
   final int? cadenceRpm;
+  final double? horizontalAccuracyM;
+  final double? verticalAccuracyM;
+  final double? speedAccuracyMs;
+  final double? headingDeg;
+  final bool isMocked;
+  final bool isPauseBoundary;
 
   LatLngPoint get point => LatLngPoint(lat, lng);
+
+  TrackPoint copyWith({
+    double? lat,
+    double? lng,
+    DateTime? timestamp,
+    double? elevationM,
+    double? speedMs,
+    int? heartRateBpm,
+    int? powerW,
+    int? cadenceRpm,
+    double? horizontalAccuracyM,
+    double? verticalAccuracyM,
+    double? speedAccuracyMs,
+    double? headingDeg,
+    bool? isMocked,
+    bool? isPauseBoundary,
+  }) {
+    return TrackPoint(
+      lat: lat ?? this.lat,
+      lng: lng ?? this.lng,
+      timestamp: timestamp ?? this.timestamp,
+      elevationM: elevationM ?? this.elevationM,
+      speedMs: speedMs ?? this.speedMs,
+      heartRateBpm: heartRateBpm ?? this.heartRateBpm,
+      powerW: powerW ?? this.powerW,
+      cadenceRpm: cadenceRpm ?? this.cadenceRpm,
+      horizontalAccuracyM: horizontalAccuracyM ?? this.horizontalAccuracyM,
+      verticalAccuracyM: verticalAccuracyM ?? this.verticalAccuracyM,
+      speedAccuracyMs: speedAccuracyMs ?? this.speedAccuracyMs,
+      headingDeg: headingDeg ?? this.headingDeg,
+      isMocked: isMocked ?? this.isMocked,
+      isPauseBoundary: isPauseBoundary ?? this.isPauseBoundary,
+    );
+  }
 }

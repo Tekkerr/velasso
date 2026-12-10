@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:fit_dart_sdk/fit_dart_sdk.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/track_point.dart';
+import 'package:velasso/domain/use_cases/bike_anti_cheat.dart';
+import 'package:velasso/domain/use_cases/gps_track_pipeline.dart';
 import 'package:velasso/domain/use_cases/loop_detector.dart';
 import 'package:xml/xml.dart';
 
@@ -80,6 +82,11 @@ ParsedRide parseFitBytes(Uint8List bytes, {required String fallbackTitle}) {
       : null;
   final headerTime =
       session?.startTime ?? fileId?.timeCreated ?? session?.timestamp;
+  final fitCreatorParts = <String>[
+    if (fileId?.manufacturer != null) '${fileId!.manufacturer}',
+    if (fileId?.productName != null && fileId!.productName!.trim().isNotEmpty)
+      fileId.productName!.trim(),
+  ];
 
   return _buildRideSummary(
     title: fallbackTitle,
@@ -87,8 +94,10 @@ ParsedRide parseFitBytes(Uint8List bytes, {required String fallbackTitle}) {
     fileHash: hash,
     points: points,
     headerTime: headerTime,
+    creatorDevice: fitCreatorParts.isEmpty ? null : fitCreatorParts.join(' '),
     sessionDistanceM: session?.totalDistance,
     sessionDurationSec: session?.totalTimerTime?.round(),
+    sessionTotalAscentM: session?.totalAscent?.toDouble(),
     sessionAvgHr: session?.avgHeartRate,
     sessionMaxHr: session?.maxHeartRate,
     sessionAvgPower: session?.avgPower,
@@ -113,7 +122,8 @@ ParsedRide parseGpxBytes(Uint8List bytes, {required String fallbackTitle}) {
     throw RideParseException('Не удалось прочитать GPX: $e');
   }
 
-  final creator = (doc.rootElement.getAttribute('creator') ?? '').toLowerCase();
+  final rawCreator = doc.rootElement.getAttribute('creator')?.trim();
+  final creator = (rawCreator ?? '').toLowerCase();
   final isWristPedometerGpx = creator.contains('zepp') ||
       creator.contains('amazfit') ||
       creator.contains('mifit') ||
@@ -155,56 +165,70 @@ ParsedRide parseGpxBytes(Uint8List bytes, {required String fallbackTitle}) {
   }
 
   final points = <TrackPoint>[];
-  for (final pt in doc.findAllElements('trkpt')) {
-    final lat = double.tryParse(pt.getAttribute('lat') ?? '');
-    final lng = double.tryParse(pt.getAttribute('lon') ?? '');
-    if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) {
-      continue;
-    }
+  final segments = doc.findAllElements('trkseg').toList(growable: false);
+  final pointGroups = segments.isNotEmpty
+      ? segments.map((seg) => seg.findElements('trkpt')).toList(growable: false)
+      : <Iterable<XmlElement>>[doc.findAllElements('trkpt')];
 
-    double? ele;
-    DateTime? time;
-    double? speedMs;
-    int? hr;
-    int? cad;
-    int? pwr;
+  for (var segIdx = 0; segIdx < pointGroups.length; segIdx++) {
+    var firstInNewSegment = segIdx > 0 && points.isNotEmpty;
+    for (final pt in pointGroups[segIdx]) {
+      final lat = double.tryParse(pt.getAttribute('lat') ?? '');
+      final lng = double.tryParse(pt.getAttribute('lon') ?? '');
+      if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) {
+        continue;
+      }
 
-    for (final child in pt.childElements) {
-      final tag = child.name.local.toLowerCase();
-      if (tag == 'ele') {
-        ele = double.tryParse(child.innerText.trim());
-      } else if (tag == 'time') {
-        time = DateTime.tryParse(child.innerText.trim());
-      } else if (tag == 'extensions') {
-        for (final ext in child.descendants.whereType<XmlElement>()) {
-          final extTag = ext.name.local.toLowerCase();
-          final rawVal = ext.innerText.trim();
-          if (extTag == 'hr') {
-            hr = double.tryParse(rawVal)?.round();
-          } else if (!isWristPedometerGpx &&
-              (extTag == 'cad' || extTag == 'cadence')) {
-            cad = double.tryParse(rawVal)?.round();
-          } else if (extTag == 'power' || extTag == 'watts') {
-            pwr = double.tryParse(rawVal)?.round();
-          } else if (extTag == 'speed') {
-            speedMs = double.tryParse(rawVal);
+      double? ele;
+      DateTime? time;
+      double? speedMs;
+      double? accuracyM;
+      int? hr;
+      int? cad;
+      int? pwr;
+
+      for (final child in pt.childElements) {
+        final tag = child.name.local.toLowerCase();
+        if (tag == 'ele') {
+          ele = double.tryParse(child.innerText.trim());
+        } else if (tag == 'time') {
+          time = DateTime.tryParse(child.innerText.trim());
+        } else if (tag == 'extensions') {
+          for (final ext in child.descendants.whereType<XmlElement>()) {
+            final extTag = ext.name.local.toLowerCase();
+            final rawVal = ext.innerText.trim();
+            if (extTag == 'hr') {
+              hr = double.tryParse(rawVal)?.round();
+            } else if (!isWristPedometerGpx &&
+                (extTag == 'cad' || extTag == 'cadence')) {
+              cad = double.tryParse(rawVal)?.round();
+            } else if (extTag == 'power' || extTag == 'watts') {
+              pwr = double.tryParse(rawVal)?.round();
+            } else if (extTag == 'speed') {
+              speedMs = double.tryParse(rawVal);
+            } else if (extTag == 'accuracy' || extTag == 'hacc') {
+              accuracyM = double.tryParse(rawVal);
+            }
           }
         }
       }
-    }
 
-    points.add(
-      TrackPoint(
-        lat: lat,
-        lng: lng,
-        timestamp: time,
-        elevationM: ele,
-        speedMs: speedMs,
-        heartRateBpm: hr,
-        cadenceRpm: cad,
-        powerW: pwr,
-      ),
-    );
+      points.add(
+        TrackPoint(
+          lat: lat,
+          lng: lng,
+          timestamp: time,
+          elevationM: ele,
+          speedMs: speedMs,
+          heartRateBpm: hr,
+          cadenceRpm: cad,
+          powerW: pwr,
+          horizontalAccuracyM: accuracyM,
+          isPauseBoundary: firstInNewSegment,
+        ),
+      );
+      firstInNewSegment = false;
+    }
   }
 
   if (points.length < 2) {
@@ -223,6 +247,7 @@ ParsedRide parseGpxBytes(Uint8List bytes, {required String fallbackTitle}) {
     fileHash: hash,
     points: points,
     headerTime: headerTime,
+    creatorDevice: (rawCreator != null && rawCreator.isNotEmpty) ? rawCreator : null,
   );
 }
 
@@ -257,15 +282,19 @@ ParsedRide _buildRideSummary({
   required String fileHash,
   required List<TrackPoint> points,
   DateTime? headerTime,
+  String? creatorDevice,
   double? sessionDistanceM,
   int? sessionDurationSec,
+  double? sessionTotalAscentM,
   int? sessionAvgHr,
   int? sessionMaxHr,
   int? sessionAvgPower,
   int? sessionAvgCadence,
 }) {
+  final gpsReport = preprocessCyclingTrack(points, source: source);
+  final cleaned = gpsReport.cleanedPoints;
+
   var totalDistM = 0.0;
-  var elevGainM = 0.0;
   var maxSpeedKmh = 0.0;
 
   var hrSum = 0;
@@ -280,7 +309,11 @@ ParsedRide _buildRideSummary({
 
   DateTime? firstPointTime;
   DateTime? lastPointTime;
-  for (final pt in points) {
+  var hasPauseBoundaries = false;
+  for (final pt in cleaned) {
+    if (pt.isPauseBoundary) {
+      hasPauseBoundaries = true;
+    }
     if (pt.timestamp != null) {
       firstPointTime ??= pt.timestamp;
       lastPointTime = pt.timestamp;
@@ -291,26 +324,19 @@ ParsedRide _buildRideSummary({
   final startedAt = (firstPointTime ?? headerTime ?? DateTime.now().toUtc()).toUtc();
   final rawSamples = <TelemetrySample>[];
 
-  for (var i = 0; i < points.length; i++) {
-    final curr = points[i];
+  for (var i = 0; i < cleaned.length; i++) {
+    final curr = cleaned[i];
     double? pointSpeedKmh = curr.speedMs != null ? curr.speedMs! * 3.6 : null;
 
-    if (i > 0) {
-      final prev = points[i - 1];
+    if (i > 0 && !curr.isPauseBoundary) {
+      final prev = cleaned[i - 1];
       final segDist = haversineDistanceMeters(prev.point, curr.point);
 
-      // Ignore stationary GPS micro-drift when speed < 0.4 m/s and step < 1.5 m
+      // Ignore stationary GPS micro-drift when speed < 0.45 m/s and step < 1.8 m
       final isStationaryDrift =
-          segDist < 1.5 && curr.speedMs != null && curr.speedMs! < 0.4;
+          segDist < 1.8 && curr.speedMs != null && curr.speedMs! < 0.45;
       if (!isStationaryDrift) {
         totalDistM += segDist;
-      }
-
-      if (prev.elevationM != null && curr.elevationM != null) {
-        final diffEle = curr.elevationM! - prev.elevationM!;
-        if (diffEle > 0.4) {
-          elevGainM += diffEle;
-        }
       }
 
       if (pointSpeedKmh == null &&
@@ -324,7 +350,7 @@ ParsedRide _buildRideSummary({
       }
     }
 
-    if (pointSpeedKmh != null && pointSpeedKmh.isFinite && pointSpeedKmh < 120) {
+    if (pointSpeedKmh != null && pointSpeedKmh.isFinite && pointSpeedKmh < 144) {
       maxSpeedKmh = math.max(maxSpeedKmh, pointSpeedKmh);
     }
 
@@ -358,17 +384,27 @@ ParsedRide _buildRideSummary({
     );
   }
 
-  final computedDurationSec =
+  final computedElapsedSec =
       (firstPointTime != null && lastPointTime != null && lastPointTime.isAfter(firstPointTime))
           ? math.max(1, lastPointTime.difference(firstPointTime).inSeconds)
           : 0;
 
   final distanceM =
       (sessionDistanceM != null && sessionDistanceM > 0) ? sessionDistanceM : totalDistM;
-  final durationSec =
-      (sessionDurationSec != null && sessionDurationSec > 0)
-          ? sessionDurationSec
-          : computedDurationSec;
+  final durationSec = (sessionDurationSec != null && sessionDurationSec > 0)
+      ? sessionDurationSec
+      : (hasPauseBoundaries && gpsReport.movingDurationSec > 0
+          ? gpsReport.movingDurationSec
+          : computedElapsedSec);
+  final movingSec = gpsReport.movingDurationSec > 0
+      ? gpsReport.movingDurationSec
+      : (durationSec > 0 ? durationSec : null);
+
+  final elevGainM = gpsReport.elevationGainM > 0
+      ? gpsReport.elevationGainM
+      : (sessionTotalAscentM != null && sessionTotalAscentM > 0
+          ? sessionTotalAscentM
+          : 0.0);
 
   final double? avgSpeedKmh =
       durationSec > 0 ? double.parse(((distanceM / durationSec) * 3.6).toStringAsFixed(1)) : null;
@@ -379,12 +415,13 @@ ParsedRide _buildRideSummary({
           ? rawAvgCadence
           : null;
 
-  return ParsedRide(
+  final baseRide = ParsedRide(
     title: title,
     source: source,
     fileHash: fileHash,
     startedAt: startedAt,
     durationSec: durationSec,
+    movingDurationSec: movingSec,
     distanceM: distanceM,
     hasTrackTimestamps: hasTrackTimestamps,
     avgSpeedKmh: avgSpeedKmh,
@@ -392,13 +429,28 @@ ParsedRide _buildRideSummary({
         maxSpeedKmh > 0 ? double.parse(maxSpeedKmh.toStringAsFixed(1)) : null,
     elevationGainM:
         elevGainM > 0 ? double.parse(elevGainM.toStringAsFixed(1)) : null,
+    elevationLossM: gpsReport.elevationLossM > 0
+        ? double.parse(gpsReport.elevationLossM.toStringAsFixed(1))
+        : null,
     avgHr: sessionAvgHr ?? (hrCount > 0 ? (hrSum / hrCount).round() : null),
     maxHr: sessionMaxHr ?? (maxHr > 0 ? maxHr : null),
     avgPowerW:
         sessionAvgPower ?? (powerCount > 0 ? (powerSum / powerCount).round() : null),
     avgCadence: validAvgCadence,
-    points: points,
+    creatorDevice: creatorDevice,
+    rawPointCount: gpsReport.rawPointCount,
+    rejectedJumpCount: gpsReport.totalRejectedCount,
+    mockedRatio: gpsReport.mockedRatio,
+    chosenAccuracyThresholdM: gpsReport.chosenAccuracyThresholdM,
+    points: cleaned,
     telemetrySamples: _downsample(rawSamples, _maxTelemetrySamples),
+  );
+
+  final verdict = evaluateBikeAntiCheat(baseRide);
+  return baseRide.copyWithAntiCheat(
+    antiCheatScore: verdict.score,
+    antiCheatFlags: verdict.flags,
+    recommendedModerationStatus: verdict.status.dbValue,
   );
 }
 

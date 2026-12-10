@@ -343,9 +343,21 @@ class SupabaseService {
         (ride.hasTrackTimestamps && loopResult is LoopCaptured)
             ? loopResult.toMultiPolygonGeoJson()
             : null;
+    final Map<String, dynamic>? closingChordGeoJson =
+        (ride.hasTrackTimestamps &&
+                loopResult is LoopCaptured &&
+                loopResult.closingChord != null)
+            ? <String, dynamic>{
+                'type': 'LineString',
+                'coordinates': <List<double>>[
+                  loopResult.closingChord!.$1.toGeoJsonCoordinate(),
+                  loopResult.closingChord!.$2.toGeoJsonCoordinate(),
+                ],
+              }
+            : null;
 
     final raw = await _client.rpc<dynamic>(
-      'submit_ride_and_claim_territory',
+      'submit_ride_and_claim_territory_v2',
       params: <String, dynamic>{
         'p_title': ride.title,
         'p_source': ride.source.dbValue,
@@ -355,6 +367,7 @@ class SupabaseService {
         'p_distance_m': ride.distanceM,
         'p_route_geojson': ride.toRouteGeoJson(),
         'p_polygon_geojson': polygonGeoJson,
+        'p_closing_chord_geojson': closingChordGeoJson,
         'p_storage_path': storagePath,
         'p_avg_speed_kmh': ride.avgSpeedKmh,
         'p_max_speed_kmh': ride.maxSpeedKmh,
@@ -365,6 +378,11 @@ class SupabaseService {
         'p_avg_cadence': ride.avgCadence,
         'p_telemetry_samples':
             ride.telemetrySamples.map((s) => s.toJson()).toList(growable: false),
+        'p_anti_cheat_score': ride.antiCheatScore,
+        'p_anti_cheat_flags': ride.antiCheatFlags,
+        'p_moderation_status': ride.recommendedModerationStatus,
+        'p_is_mocked': ride.mockedRatio > 0,
+        'p_creator_device': ride.creatorDevice,
       },
     );
 
@@ -372,7 +390,13 @@ class SupabaseService {
     final status = map['status'] as String? ?? 'claimed';
     final rideId = map['ride_id'] as String? ?? '';
     final capturedAreaM2 = (map['captured_area_m2'] as num?)?.toDouble() ?? 0;
+    final pendingAreaM2 = (map['pending_area_m2'] as num?)?.toDouble() ?? 0;
     final stolenAreaM2 = (map['stolen_area_m2'] as num?)?.toDouble() ?? 0;
+    final modStatus = map['moderation_status'] as String? ?? 'approved';
+    final rawFlags = map['anti_cheat_flags'];
+    final flags = rawFlags is List
+        ? rawFlags.map((e) => '$e').toList(growable: false)
+        : const <String>[];
 
     if (status == 'duplicate') {
       return RideDuplicate(
@@ -385,13 +409,52 @@ class SupabaseService {
     return RideClaimed(
       rideId: rideId,
       capturedAreaM2: capturedAreaM2,
+      pendingAreaM2: pendingAreaM2,
       stolenAreaM2: stolenAreaM2,
       totalAreaM2: (map['total_area_m2'] as num?)?.toDouble() ?? 0,
       effectiveGainM2: (map['effective_gain_m2'] as num?)?.toDouble() ?? 0,
       sharedWithCount: (map['shared_with_count'] as num?)?.toInt() ?? 0,
       blockedByNewer: map['blocked_by_newer'] == true,
       archiveOnly: map['archive_only'] == true || !ride.hasTrackTimestamps,
+      moderationStatus: modStatus,
+      antiCheatFlags: flags,
     );
+  }
+
+  Future<List<ReclaimTarget>> fetchMyReclaimTargets() async {
+    if (!_initialized || currentUser == null) return const <ReclaimTarget>[];
+    final raw = await _client.rpc<dynamic>(
+      'get_my_reclaim_targets',
+      params: <String, dynamic>{'p_limit': 15},
+    );
+    if (raw is! List) return const <ReclaimTarget>[];
+
+    final targets = <ReclaimTarget>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final row = Map<String, dynamic>.from(item);
+      final polyGeom = row['polygon_geojson'] is Map
+          ? Map<String, dynamic>.from(row['polygon_geojson'] as Map)
+          : null;
+      final polygons = polyGeom != null
+          ? parseGeoJsonPolygonsWithHoles(polyGeom)
+          : const <List<List<LatLngPoint>>>[];
+      if (polygons.isEmpty) continue;
+
+      targets.add(
+        ReclaimTarget(
+          rivalUserId: row['rival_user_id'] as String? ?? '',
+          rivalDisplayName: row['rival_display_name'] as String? ?? 'Соперник',
+          rivalUsername: row['rival_username'] as String? ?? '',
+          rivalColorHex: row['rival_color_hex'] as String? ?? '#EA580C',
+          lostAreaM2: (row['lost_area_m2'] as num?)?.toDouble() ?? 0,
+          centerLat: (row['center_lat'] as num?)?.toDouble() ?? 0,
+          centerLng: (row['center_lng'] as num?)?.toDouble() ?? 0,
+          polygons: polygons,
+        ),
+      );
+    }
+    return targets;
   }
 
   Future<RiderShowcase?> fetchRiderShowcase(String userId) async {

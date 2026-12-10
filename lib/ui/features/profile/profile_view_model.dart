@@ -118,6 +118,7 @@ class ProfileViewModel extends ChangeNotifier {
     try {
       await _repo.adminModerateRide(rideId: rideId, action: action);
       _infoMessage = switch (action) {
+        'approve_ride' => 'Захват территории одобрен, карта и очки пересчитаны.',
         'strip_territory' => 'Захват территории с заезда снят, карта и очки пересчитаны.',
         'archive' => 'Заезд отправлен в архив, карта и очки пересчитаны.',
         _ => 'Карта территорий и ежедневные очки за радиус пересчитаны.',

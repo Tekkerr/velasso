@@ -281,6 +281,75 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
 
+    if (widget.viewModel.showReclaimOverlay &&
+        widget.viewModel.reclaimTargets.isNotEmpty) {
+      final reclaimFill = <Feature<Polygon>>[];
+      final reclaimLines = <Feature<LineString>>[];
+      final activeTarget = widget.viewModel.selectedReclaimTarget;
+
+      for (final target in widget.viewModel.reclaimTargets) {
+        final isFocused = activeTarget != null &&
+            activeTarget.rivalUserId == target.rivalUserId &&
+            activeTarget.lostAreaM2 == target.lostAreaM2;
+        for (final polyRings in target.polygons) {
+          if (polyRings.isEmpty) continue;
+          final geoRings = polyRings
+              .map(
+                (ring) => ring
+                    .map((p) => Geographic(lon: p.lng, lat: p.lat))
+                    .toList(growable: false),
+              )
+              .toList(growable: false);
+          reclaimFill.add(Feature<Polygon>(geometry: Polygon.from(geoRings)));
+
+          if (isFocused) {
+            for (final ring in polyRings) {
+              if (ring.length < 2) continue;
+              final coords = ring
+                  .map((p) => Geographic(lon: p.lng, lat: p.lat))
+                  .toList(growable: true);
+              if (coords.first != coords.last) {
+                coords.add(coords.first);
+              }
+              reclaimLines.add(
+                Feature<LineString>(geometry: LineString.from(coords)),
+              );
+            }
+          }
+        }
+      }
+
+      if (reclaimFill.isNotEmpty) {
+        layers.add(
+          PolygonLayer(
+            id: 'reclaim-targets-fill',
+            polygons: reclaimFill,
+            color: Literal(c.rivalOrange.withValues(alpha: 0.38)),
+            outlineColor: Literal(c.rivalOrange),
+          ),
+        );
+      }
+      if (reclaimLines.isNotEmpty) {
+        layers.add(
+          PolylineLayer(
+            id: 'reclaim-target-halo',
+            polylines: reclaimLines,
+            color: Literal(Colors.white.withValues(alpha: 0.92)),
+            width: const Literal(5),
+          ),
+        );
+        layers.add(
+          PolylineLayer(
+            id: 'reclaim-target-outline',
+            polylines: reclaimLines,
+            color: Literal(c.rivalOrange),
+            width: const Literal(3),
+            dashArray: const Literal<List<num>>(<num>[2, 2]),
+          ),
+        );
+      }
+    }
+
     final pending = widget.viewModel.pendingImport;
     if (pending != null) {
       final canClaim = widget.viewModel.canRideClaimTerritory(pending.ride);
@@ -366,6 +435,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
     _focusOnPoints(pts, maxZoom: 14.5);
+  }
+
+  void _focusReclaimTarget(ReclaimTarget? target) {
+    if (target == null) return;
+    final pts = <Geographic>[
+      for (final poly in target.polygons)
+        for (final ring in poly)
+          for (final p in ring) Geographic(lon: p.lng, lat: p.lat),
+    ];
+    if (pts.isNotEmpty) {
+      _focusOnPoints(pts, maxZoom: 15.0);
+    }
   }
 
   void _focusClub(ClubMapOverview club) {
@@ -736,6 +817,32 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         ],
                       ],
                     ),
+                    if (vm.viewportAreaKing != null && !vm.isLoading)
+                      _KingOfAreaPill(
+                        king: vm.viewportAreaKing!,
+                        isClubMode: vm.layerMode == MapLayerMode.clubs,
+                        isCompact: isNarrow,
+                        onTap: () {
+                          final terr =
+                              vm.findTerritoryById(vm.viewportAreaKing!.id);
+                          if (terr != null) {
+                            vm.selectTerritory(terr);
+                            _focusSelectedTerritory();
+                          }
+                        },
+                      ),
+                    if (vm.isAuthenticated && vm.reclaimTargets.isNotEmpty)
+                      _ReclaimTogglePill(
+                        count: vm.reclaimTargets.length,
+                        isActive: vm.showReclaimOverlay,
+                        isCompact: isNarrow,
+                        onTap: () {
+                          vm.toggleReclaimOverlay();
+                          if (vm.showReclaimOverlay) {
+                            _focusReclaimTarget(vm.selectedReclaimTarget);
+                          }
+                        },
+                      ),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
@@ -880,6 +987,24 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               onClose: () => vm.selectClub(null),
                             ),
                           )
+                        else if (vm.selectedReclaimTarget != null &&
+                            vm.pendingImport == null &&
+                            vm.inspectedRider == null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _ReclaimTargetCard(
+                              target: vm.selectedReclaimTarget!,
+                              totalTargets: vm.reclaimTargets.length,
+                              totalLostAreaM2: vm.totalReclaimableAreaM2,
+                              onFocus: () =>
+                                  _focusReclaimTarget(vm.selectedReclaimTarget),
+                              onNext: () {
+                                vm.nextReclaimTarget();
+                                _focusReclaimTarget(vm.selectedReclaimTarget);
+                              },
+                              onClose: vm.closeReclaimOverlay,
+                            ),
+                          )
                         else if (vm.selectedTerritory != null &&
                             vm.pendingImport == null &&
                             vm.inspectedRider == null)
@@ -922,7 +1047,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             prepared: vm.pendingImport!,
                             loopMessage: vm.describePendingImport(vm.pendingImport!),
                             isArchival: !vm.canRideClaimTerritory(vm.pendingImport!.ride) ||
-                                vm.pendingImport!.loopResult is! LoopCaptured,
+                                vm.pendingImport!.loopResult is! LoopCaptured ||
+                                vm.pendingImport!.ride.recommendedModerationStatus !=
+                                    'approved',
                             isSubmitting: vm.isSubmitting,
                             isAuthenticated: vm.isAuthenticated,
                             onZoomToLoop: _focusPendingRide,
@@ -2103,6 +2230,201 @@ class _SelectedClubCard extends StatelessWidget {
   }
 }
 
+class _KingOfAreaPill extends StatelessWidget {
+  const _KingOfAreaPill({
+    required this.king,
+    required this.isClubMode,
+    required this.isCompact,
+    required this.onTap,
+  });
+
+  final AreaKingSummary king;
+  final bool isClubMode;
+  final bool isCompact;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: c.border),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: isCompact ? 196 : 256),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompact ? 9 : 11,
+              vertical: isCompact ? 7 : 9,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.emoji_events_outlined,
+                  size: isCompact ? 15 : 16,
+                  color: const Color(0xFFD97706),
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    '${isClubMode ? "Клан" : "Лидер"}: ${king.title} · ${formatArea(king.areaM2)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: VelassoTheme.tabularMetricStyle.copyWith(
+                      fontSize: isCompact ? 11.5 : 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReclaimTogglePill extends StatelessWidget {
+  const _ReclaimTogglePill({
+    required this.count,
+    required this.isActive,
+    required this.isCompact,
+    required this.onTap,
+  });
+
+  final int count;
+  final bool isActive;
+  final bool isCompact;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    final bg = isActive ? c.rivalOrange : c.surface;
+    final fg = isActive ? Colors.white : c.rivalOrange;
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: isActive ? c.rivalOrange : c.border),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 9 : 11,
+            vertical: isCompact ? 7 : 9,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.bolt, size: isCompact ? 15 : 16, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                'Отбить ($count)',
+                style: VelassoTheme.tabularMetricStyle.copyWith(
+                  fontSize: isCompact ? 11.5 : 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: isActive ? Colors.white : c.ink,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReclaimTargetCard extends StatelessWidget {
+  const _ReclaimTargetCard({
+    required this.target,
+    required this.totalTargets,
+    required this.totalLostAreaM2,
+    required this.onFocus,
+    required this.onNext,
+    required this.onClose,
+  });
+
+  final ReclaimTarget target;
+  final int totalTargets;
+  final double totalLostAreaM2;
+  final VoidCallback onFocus;
+  final VoidCallback onNext;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.velasso;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.bolt, color: c.rivalOrange, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    'Отбить у ${target.rivalDisplayName}'
+                    '${target.rivalUsername.isNotEmpty ? " (@${target.rivalUsername})" : ""}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: c.ink,
+                    ),
+                  ),
+                  Text(
+                    'Участок ${formatArea(target.lostAreaM2)}'
+                    '${totalTargets > 1 ? " · всего потеряно ${formatArea(totalLostAreaM2)}" : " · замкните петлю вокруг квартала"}',
+                    style: VelassoTheme.tabularMetricStyle.copyWith(
+                      fontSize: 12,
+                      color: c.rivalOrange,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (totalTargets > 1)
+              IconButton(
+                tooltip: 'Следующий потерянный участок',
+                visualDensity: VisualDensity.compact,
+                onPressed: onNext,
+                icon: Icon(Icons.skip_next, color: c.ink, size: 20),
+              ),
+            IconButton(
+              tooltip: 'Приблизить участок',
+              visualDensity: VisualDensity.compact,
+              onPressed: onFocus,
+              icon: Icon(Icons.center_focus_strong, color: c.cyan, size: 19),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: onClose,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _SubmissionBanner extends StatelessWidget {
   const _SubmissionBanner({
     required this.result,
@@ -2117,10 +2439,23 @@ class _SubmissionBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.velasso;
+    final isReview = result is RideClaimed &&
+        (result as RideClaimed).moderationStatus == 'manual_review';
+    final isRejected = result is RideClaimed &&
+        (result as RideClaimed).moderationStatus == 'rejected';
+    final bannerIcon = isRejected
+        ? Icons.gpp_bad_outlined
+        : (isReview ? Icons.hourglass_top_rounded : Icons.check_circle);
+    final bannerColor = isRejected
+        ? c.heartCoral
+        : (isReview ? const Color(0xFFD97706) : c.emerald);
+
     final message = switch (result) {
       RideDuplicate() => 'Этот файл уже загружен ранее (дубликат отклонён).',
       RideClaimed(
         :final archiveOnly,
+        :final moderationStatus,
+        :final pendingAreaM2,
         :final blockedByNewer,
         :final sharedWithCount,
         :final effectiveGainM2,
@@ -2129,21 +2464,25 @@ class _SubmissionBanner extends StatelessWidget {
       ) =>
         archiveOnly
             ? 'Архивный заезд сохранён в историю (без захвата территории).'
-            : blockedByNewer
-                ? 'Заезд сохранён в историю, но эта зона уже занята более свежим заездом соперника.'
-                : sharedWithCount > 0
-                    ? 'Совместный заезд: пересечение поделено полосками (ваш вклад +${formatArea(effectiveGainM2 > 0 ? effectiveGainM2 : capturedAreaM2)})!'
-                    : (capturedAreaM2 > 0
-                        ? 'Захвачено ${formatArea(capturedAreaM2)}'
-                            '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!'
-                        : 'Заезд сохранён в историю.'),
+            : moderationStatus == 'rejected'
+                ? 'Заезд сохранён в историю без захвата территории (античит).'
+                : moderationStatus == 'manual_review'
+                    ? 'Заезд сохранён! Захват ${pendingAreaM2 > 0 ? formatArea(pendingAreaM2) : "территории"} отправлен на проверку модератору.'
+                    : blockedByNewer
+                        ? 'Заезд сохранён в историю, но эта зона уже занята более свежим заездом соперника.'
+                        : sharedWithCount > 0
+                            ? 'Совместный заезд: пересечение поделено полосками (ваш вклад +${formatArea(effectiveGainM2 > 0 ? effectiveGainM2 : capturedAreaM2)})!'
+                            : (capturedAreaM2 > 0
+                                ? 'Захвачено ${formatArea(capturedAreaM2)}'
+                                    '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!'
+                                : 'Заезд сохранён в историю.'),
     };
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
           children: <Widget>[
-            Icon(Icons.check_circle, color: c.emerald),
+            Icon(bannerIcon, color: bannerColor),
             const SizedBox(width: 10),
             Expanded(
               child: Text(

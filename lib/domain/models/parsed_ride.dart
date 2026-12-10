@@ -62,13 +62,23 @@ class ParsedRide {
     required this.points,
     required this.telemetrySamples,
     this.hasTrackTimestamps = true,
+    this.movingDurationSec,
     this.avgSpeedKmh,
     this.maxSpeedKmh,
     this.elevationGainM,
+    this.elevationLossM,
     this.avgHr,
     this.maxHr,
     this.avgPowerW,
     this.avgCadence,
+    this.creatorDevice,
+    this.rawPointCount,
+    this.rejectedJumpCount = 0,
+    this.mockedRatio = 0.0,
+    this.chosenAccuracyThresholdM,
+    this.antiCheatScore = 0,
+    this.antiCheatFlags = const <String>[],
+    this.recommendedModerationStatus = 'approved',
   });
 
   final String title;
@@ -76,17 +86,62 @@ class ParsedRide {
   final String fileHash;
   final DateTime startedAt;
   final int durationSec;
+  final int? movingDurationSec;
   final double distanceM;
   final bool hasTrackTimestamps;
   final double? avgSpeedKmh;
   final double? maxSpeedKmh;
   final double? elevationGainM;
+  final double? elevationLossM;
   final int? avgHr;
   final int? maxHr;
   final int? avgPowerW;
   final int? avgCadence;
+  final String? creatorDevice;
+  final int? rawPointCount;
+  final int rejectedJumpCount;
+  final double mockedRatio;
+  final double? chosenAccuracyThresholdM;
+  final int antiCheatScore;
+  final List<String> antiCheatFlags;
+  final String recommendedModerationStatus;
   final List<TrackPoint> points;
   final List<TelemetrySample> telemetrySamples;
+
+  ParsedRide copyWithAntiCheat({
+    required int antiCheatScore,
+    required List<String> antiCheatFlags,
+    required String recommendedModerationStatus,
+  }) {
+    return ParsedRide(
+      title: title,
+      source: source,
+      fileHash: fileHash,
+      startedAt: startedAt,
+      durationSec: durationSec,
+      movingDurationSec: movingDurationSec,
+      distanceM: distanceM,
+      points: points,
+      telemetrySamples: telemetrySamples,
+      hasTrackTimestamps: hasTrackTimestamps,
+      avgSpeedKmh: avgSpeedKmh,
+      maxSpeedKmh: maxSpeedKmh,
+      elevationGainM: elevationGainM,
+      elevationLossM: elevationLossM,
+      avgHr: avgHr,
+      maxHr: maxHr,
+      avgPowerW: avgPowerW,
+      avgCadence: avgCadence,
+      creatorDevice: creatorDevice,
+      rawPointCount: rawPointCount,
+      rejectedJumpCount: rejectedJumpCount,
+      mockedRatio: mockedRatio,
+      chosenAccuracyThresholdM: chosenAccuracyThresholdM,
+      antiCheatScore: antiCheatScore,
+      antiCheatFlags: antiCheatFlags,
+      recommendedModerationStatus: recommendedModerationStatus,
+    );
+  }
 
   Map<String, dynamic> toRouteGeoJson() {
     final raw = points.map((p) => p.point).toList(growable: false);

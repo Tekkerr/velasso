@@ -78,7 +78,9 @@ class RecordScreen extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: _TelemetryTile(
-                          label: 'GPS точки',
+                          label: viewModel.currentAccuracyM != null
+                              ? 'GPS (±${viewModel.currentAccuracyM!.round()} м)'
+                              : 'GPS точки',
                           value: '${viewModel.points.length}',
                         ),
                       ),
@@ -101,7 +103,7 @@ class RecordScreen extends StatelessWidget {
                                   ? 'Нажмите «Старт», чтобы начать запись петли.'
                                   : readyToClose
                                       ? 'До старта ${gap.round()} м: при финише петля замкнётся!'
-                                      : 'До точки старта: ${gap.round()} м (для замыкания нужно ближе 250 м или пересечь свой след).',
+                                      : 'До точки старта: ${gap.round()} м (петля замыкается при ≤ 300 м, Smart Arc ≤ 25% пути или пересечении следа).',
                               style: TextStyle(color: c.ink, fontSize: 14),
                             ),
                           ),
@@ -109,6 +111,26 @@ class RecordScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (viewModel.hasMockedFix) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(Icons.gpp_bad_outlined, color: c.heartCoral),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Обнаружена подмена геолокации (Mock GPS): такой трек не сможет захватить территорию на карте.',
+                                style: TextStyle(color: c.heartCoral, fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   if (viewModel.statusError != null) ...<Widget>[
                     const SizedBox(height: 12),
                     Card(

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/track_point.dart';
+import 'package:velasso/domain/use_cases/gps_track_pipeline.dart';
 import 'package:velasso/domain/use_cases/loop_detector.dart';
 
 class RecordViewModel extends ChangeNotifier {
@@ -32,6 +33,14 @@ class RecordViewModel extends ChangeNotifier {
   String? _statusError;
   String? get statusError => _statusError;
 
+  double? _currentAccuracyM;
+  double? get currentAccuracyM => _currentAccuracyM;
+
+  bool _hasMockedFix = false;
+  bool get hasMockedFix => _hasMockedFix;
+
+  bool _resumeBoundaryPending = false;
+
   StreamSubscription<Position>? _posSub;
   Timer? _timer;
 
@@ -42,7 +51,10 @@ class RecordViewModel extends ChangeNotifier {
 
   bool get isWithinClosureRadius {
     final dist = distanceToStartM;
-    return dist != null && _distanceM > 300 && dist <= defaultMaxClosureGapMeters;
+    if (dist == null || _distanceM <= 300) return false;
+    if (dist <= defaultMaxClosureGapMeters) return true;
+    return _distanceM >= minSmartArcRouteMeters &&
+        dist <= _distanceM * maxSmartArcGapRatio;
   }
 
   Future<void> startRecording() async {
@@ -70,6 +82,9 @@ class RecordViewModel extends ChangeNotifier {
       _distanceM = 0;
       _elapsedSec = 0;
       _currentSpeedKmh = 0;
+      _currentAccuracyM = null;
+      _hasMockedFix = false;
+      _resumeBoundaryPending = false;
       _isRecording = true;
       _isPaused = false;
       notifyListeners();
@@ -119,20 +134,46 @@ class RecordViewModel extends ChangeNotifier {
 
   void _onPosition(Position pos) {
     if (!_isRecording || _isPaused) return;
+    final acc = pos.accuracy >= 0 ? pos.accuracy : null;
+    _currentAccuracyM = acc;
+    if (pos.isMocked) {
+      _hasMockedFix = true;
+    }
+    if (_points.length >= 2 && acc != null && acc > 85.0) {
+      notifyListeners();
+      return;
+    }
+
+    final fixTime = pos.timestamp.toUtc();
+    final isBoundary = _resumeBoundaryPending;
     final next = TrackPoint(
       lat: pos.latitude,
       lng: pos.longitude,
-      timestamp: DateTime.now().toUtc(),
+      timestamp: fixTime,
       elevationM: pos.altitude,
       speedMs: pos.speed >= 0 ? pos.speed : null,
+      horizontalAccuracyM: acc,
+      verticalAccuracyM: pos.altitudeAccuracy >= 0 ? pos.altitudeAccuracy : null,
+      speedAccuracyMs: pos.speedAccuracy >= 0 ? pos.speedAccuracy : null,
+      headingDeg: pos.heading >= 0 ? pos.heading : null,
+      isMocked: pos.isMocked,
+      isPauseBoundary: isBoundary,
     );
 
-    if (_points.isNotEmpty) {
+    if (_points.isNotEmpty && !isBoundary) {
       final seg = haversineDistanceMeters(_points.last.point, next.point);
       if (seg < 3.0) return;
+      final prevTs = _points.last.timestamp;
+      if (prevTs != null) {
+        final dtSec = fixTime.difference(prevTs).inMilliseconds / 1000.0;
+        if (dtSec > 0 && (seg / dtSec) > kMaxCyclingSpeedMs) {
+          return;
+        }
+      }
       _distanceM += seg;
     }
 
+    _resumeBoundaryPending = false;
     _points.add(next);
     _currentSpeedKmh = pos.speed >= 0 ? pos.speed * 3.6 : 0;
     notifyListeners();
@@ -141,6 +182,9 @@ class RecordViewModel extends ChangeNotifier {
   void togglePause() {
     if (!_isRecording) return;
     _isPaused = !_isPaused;
+    if (!_isPaused && _points.isNotEmpty) {
+      _resumeBoundaryPending = true;
+    }
     notifyListeners();
   }
 

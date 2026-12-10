@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:clipper2/clipper2.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
@@ -7,6 +8,8 @@ import 'package:velasso/domain/models/track_point.dart';
 const double defaultMaxClosureGapMeters = 300.0;
 const double minSmartArcRouteMeters = 1000.0;
 const double maxSmartArcGapRatio = 0.25;
+const double minTrimmedLoopPathMeters = 500.0;
+const double autoTrimAreaTieRatio = 0.97;
 const double minLoopAreaM2 = 1500.0;
 const double maxLoopAreaM2 = 10000000000.0; // 10,000 km^2 technical anti-GPS-glitch cap
 const double minLoopAverageWidthMeters = 16.0;
@@ -147,37 +150,42 @@ LoopCaptureResult detectStreetLoop(
   final isSmartArc =
       routeMeters >= minSmartArcRouteMeters && gap <= routeMeters * maxSmartArcGapRatio;
 
-  if (!isProximity && !isSmartArc) {
-    return LoopNotClosed(gapMeters: gap);
+  if (isProximity || isSmartArc) {
+    final simplified = deduped.length > 20
+        ? simplifyDouglasPeucker(deduped, toleranceMeters: 6.0)
+        : deduped;
+
+    if (simplified.length >= 3) {
+      final proj = _PlanarProjection(simplified);
+      final faces = _extractLoopsWithClipper(simplified, proj: proj);
+      if (faces.isNotEmpty) {
+        final totalAreaM2 = _sumRingAreas(faces);
+        if (totalAreaM2 > maxLoopAreaM2) {
+          return LoopExceedsLimit(areaM2: totalAreaM2, maxAreaM2: maxLoopAreaM2);
+        }
+
+        return LoopCaptured(
+          polygons: faces,
+          areaM2: totalAreaM2,
+          reason: isProximity
+              ? LoopClosureReason.startFinishProximity
+              : LoopClosureReason.smartArcChord,
+          closingChord: isProximity ? null : (deduped.last, deduped.first),
+        );
+      }
+    }
   }
 
-  final simplified = deduped.length > 20
-      ? simplifyDouglasPeucker(deduped, toleranceMeters: 6.0)
-      : deduped;
-
-  if (simplified.length < 3) {
-    return LoopNotClosed(gapMeters: gap);
-  }
-
-  final proj = _PlanarProjection(simplified);
-  final faces = _extractLoopsWithClipper(simplified, proj: proj);
-  if (faces.isEmpty) {
-    return LoopNotClosed(gapMeters: gap);
-  }
-
-  final totalAreaM2 = _sumRingAreas(faces);
-  if (totalAreaM2 > maxLoopAreaM2) {
-    return LoopExceedsLimit(areaM2: totalAreaM2, maxAreaM2: maxLoopAreaM2);
-  }
-
-  return LoopCaptured(
-    polygons: faces,
-    areaM2: totalAreaM2,
-    reason: isProximity
-        ? LoopClosureReason.startFinishProximity
-        : LoopClosureReason.smartArcChord,
-    closingChord: isProximity ? null : (deduped.last, deduped.first),
+  final trimmed = _findOptimalTrimmedLoop(
+    deduped,
+    routeMeters: routeMeters,
+    maxClosureGapMeters: maxClosureGapMeters,
   );
+  if (trimmed != null) {
+    return trimmed;
+  }
+
+  return LoopNotClosed(gapMeters: gap);
 }
 
 /// Checks whether a polygon ring has any non-adjacent segment intersections or
@@ -371,6 +379,287 @@ class _PlanarProjection {
         originLat + y / metersPerDegLat,
         originLng + x / metersPerDegLng,
       );
+}
+
+class _TrimCandidate {
+  const _TrimCandidate({
+    required this.startIdx,
+    required this.endIdx,
+    required this.estAreaM2,
+    required this.effectiveScoreM2,
+    required this.gapM,
+    required this.subPathM,
+  });
+
+  final int startIdx;
+  final int endIdx;
+  final double estAreaM2;
+  final double effectiveScoreM2;
+  final double gapM;
+  final double subPathM;
+}
+
+double _trimObjectiveScore({
+  required double areaM2,
+  required double gapM,
+  required double subPathM,
+}) {
+  // Subtract closing-chord triangle slack (0.5 * gap^2 + 30 * gap) so the
+  // optimizer snaps onto the true loop crossing instead of stretching onto
+  // diverging approach/exit tails to form an artificial chord triangle.
+  return areaM2 - (0.5 * gapM * gapM) - (30.0 * gapM) - (0.2 * subPathM);
+}
+
+List<LatLngPoint> _densifyForTrimSearch(
+  List<LatLngPoint> points, {
+  required double maxStepMeters,
+}) {
+  if (points.length < 2) return points;
+  final out = <LatLngPoint>[points.first];
+  for (var i = 1; i < points.length; i++) {
+    final a = points[i - 1];
+    final b = points[i];
+    final segLen = haversineDistanceMeters(a, b);
+    if (segLen > maxStepMeters) {
+      final splits = (segLen / maxStepMeters).ceil();
+      for (var s = 1; s < splits; s++) {
+        final t = s / splits;
+        out.add(
+          LatLngPoint(
+            a.lat + (b.lat - a.lat) * t,
+            a.lng + (b.lng - a.lng) * t,
+          ),
+        );
+      }
+    }
+    out.add(b);
+  }
+  return out;
+}
+
+/// Prefix-sum Shoelace + 2D spatial grid auto-trimmer inspired by INTVL's
+/// `computeOptimalTrim` (`O(N)` precomputation + `3x3` grid lookup + Clipper2 verification).
+LoopCaptureResult? _findOptimalTrimmedLoop(
+  List<LatLngPoint> deduped, {
+  required double routeMeters,
+  required double maxClosureGapMeters,
+}) {
+  if (routeMeters < minTrimmedLoopPathMeters || deduped.length < 3) {
+    return null;
+  }
+
+  final maxStepM = math.max(50.0, routeMeters / 1600.0);
+  final pts = _densifyForTrimSearch(deduped, maxStepMeters: maxStepM);
+  final n = pts.length;
+  if (n < 4) return null;
+
+  final proj = _PlanarProjection(pts);
+  final xs = Float64List(n);
+  final ys = Float64List(n);
+  final cumCross = Float64List(n);
+  final cumDist = Float64List(n);
+
+  final firstXy = proj.toXy(pts[0]);
+  xs[0] = firstXy.x;
+  ys[0] = firstXy.y;
+
+  for (var k = 1; k < n; k++) {
+    final xy = proj.toXy(pts[k]);
+    xs[k] = xy.x;
+    ys[k] = xy.y;
+    cumCross[k] = cumCross[k - 1] + (xs[k - 1] * ys[k] - xs[k] * ys[k - 1]);
+    final dx = xs[k] - xs[k - 1];
+    final dy = ys[k] - ys[k - 1];
+    cumDist[k] = cumDist[k - 1] + math.sqrt(dx * dx + dy * dy);
+  }
+
+  final totalPlanarDist = cumDist[n - 1];
+  if (totalPlanarDist < minTrimmedLoopPathMeters) return null;
+
+  const maxCandidates = 2400;
+  final step = n > maxCandidates ? (n / maxCandidates).ceil() : 1;
+  final candIndices = <int>[];
+  for (var idx = 0; idx < n; idx += step) {
+    candIndices.add(idx);
+  }
+  if (candIndices.last != n - 1) {
+    candIndices.add(n - 1);
+  }
+
+  double shoelaceArea(int i, int j) {
+    final chordCross = xs[j] * ys[i] - xs[i] * ys[j];
+    return 0.5 * ((cumCross[j] - cumCross[i]) + chordCross).abs();
+  }
+
+  double planarDistSq(int i, int j) {
+    final dx = xs[j] - xs[i];
+    final dy = ys[j] - ys[i];
+    return dx * dx + dy * dy;
+  }
+
+  final cellSize = math.max(maxClosureGapMeters, 1.0);
+  final maxGapSq = maxClosureGapMeters * maxClosureGapMeters;
+  final grid = <String, List<int>>{};
+
+  for (final idx in candIndices) {
+    final gx = (xs[idx] / cellSize).floor();
+    final gy = (ys[idx] / cellSize).floor();
+    final key = '$gx:$gy';
+    (grid[key] ??= <int>[]).add(idx);
+  }
+
+  final feasible = <_TrimCandidate>[];
+  var maxEstArea = 0.0;
+  var pairChecks = 0;
+  const maxPairChecks = 500000;
+
+  for (final i in candIndices) {
+    final gx = (xs[i] / cellSize).floor();
+    final gy = (ys[i] / cellSize).floor();
+
+    for (var dx = -1; dx <= 1; dx++) {
+      for (var dy = -1; dy <= 1; dy++) {
+        final bucket = grid['${gx + dx}:${gy + dy}'];
+        if (bucket == null) continue;
+
+        for (final j in bucket) {
+          if (j <= i + 2) continue;
+          final subPathM = cumDist[j] - cumDist[i];
+          if (subPathM < minTrimmedLoopPathMeters) continue;
+
+          pairChecks++;
+          if (pairChecks > maxPairChecks) break;
+
+          final dSq = planarDistSq(i, j);
+          if (dSq > maxGapSq) continue;
+
+          final gapM = haversineDistanceMeters(pts[i], pts[j]);
+          if (gapM > maxClosureGapMeters) continue;
+
+          final estArea = shoelaceArea(i, j);
+          if (estArea < minLoopAreaM2) continue;
+
+          final estAvgWidth = (2.0 * estArea) / (subPathM + gapM);
+          if (estAvgWidth < 12.0) continue;
+
+          final effScore = _trimObjectiveScore(
+            areaM2: estArea,
+            gapM: gapM,
+            subPathM: subPathM,
+          );
+          if (effScore <= 0) continue;
+
+          if (effScore > maxEstArea) {
+            maxEstArea = effScore;
+          }
+          feasible.add(
+            _TrimCandidate(
+              startIdx: i,
+              endIdx: j,
+              estAreaM2: estArea,
+              effectiveScoreM2: effScore,
+              gapM: gapM,
+              subPathM: subPathM,
+            ),
+          );
+        }
+      }
+    }
+    if (pairChecks > maxPairChecks) break;
+  }
+
+  if (feasible.isEmpty) return null;
+
+  final topTieFloor = maxEstArea * autoTrimAreaTieRatio;
+  feasible.sort((a, b) {
+    final aInTopBand = a.effectiveScoreM2 >= topTieFloor;
+    final bInTopBand = b.effectiveScoreM2 >= topTieFloor;
+    if (aInTopBand && bInTopBand) {
+      final aPenalty = a.gapM + 0.05 * a.subPathM;
+      final bPenalty = b.gapM + 0.05 * b.subPathM;
+      return aPenalty.compareTo(bPenalty);
+    }
+    if (aInTopBand != bInTopBand) {
+      return aInTopBand ? -1 : 1;
+    }
+    return b.effectiveScoreM2.compareTo(a.effectiveScoreM2);
+  });
+
+  final triedAnchors = <(int, int)>[];
+  for (final cand in feasible) {
+    if (triedAnchors.length >= 5) break;
+    final tooClose = triedAnchors.any(
+      (prev) =>
+          (prev.$1 - cand.startIdx).abs() <= step * 3 &&
+          (prev.$2 - cand.endIdx).abs() <= step * 3,
+    );
+    if (tooClose) continue;
+    triedAnchors.add((cand.startIdx, cand.endIdx));
+
+    var bestI = cand.startIdx;
+    var bestJ = cand.endIdx;
+    var bestGap = cand.gapM;
+    var bestScore = cand.effectiveScoreM2;
+
+    final windowRadius = math.max(step, 2);
+    final iMin = math.max(0, cand.startIdx - windowRadius);
+    final iMax = math.min(n - 1, cand.startIdx + windowRadius);
+    final jMin = math.max(0, cand.endIdx - windowRadius);
+    final jMax = math.min(n - 1, cand.endIdx + windowRadius);
+
+    for (var ii = iMin; ii <= iMax; ii++) {
+      for (var jj = jMin; jj <= jMax; jj++) {
+        if (jj <= ii + 2) continue;
+        final subLen = cumDist[jj] - cumDist[ii];
+        if (subLen < minTrimmedLoopPathMeters) continue;
+        if (planarDistSq(ii, jj) > maxGapSq) continue;
+        final area = shoelaceArea(ii, jj);
+        if (area < minLoopAreaM2) continue;
+        final g = haversineDistanceMeters(pts[ii], pts[jj]);
+        if (g > maxClosureGapMeters) continue;
+        final sc = _trimObjectiveScore(
+          areaM2: area,
+          gapM: g,
+          subPathM: subLen,
+        );
+        if (sc > bestScore || (sc >= bestScore * 0.99 && g < bestGap)) {
+          bestScore = sc;
+          bestGap = g;
+          bestI = ii;
+          bestJ = jj;
+        }
+      }
+    }
+
+    final subSlice = pts.sublist(bestI, bestJ + 1);
+    final simplifiedSub = subSlice.length > 20
+        ? simplifyDouglasPeucker(subSlice, toleranceMeters: 6.0)
+        : subSlice;
+    if (simplifiedSub.length < 3) continue;
+
+    final subProj = _PlanarProjection(simplifiedSub);
+    final faces = _extractLoopsWithClipper(simplifiedSub, proj: subProj);
+    if (faces.isEmpty) continue;
+
+    final totalAreaM2 = _sumRingAreas(faces);
+    if (totalAreaM2 > maxLoopAreaM2) {
+      return LoopExceedsLimit(areaM2: totalAreaM2, maxAreaM2: maxLoopAreaM2);
+    }
+
+    final trimmedStartM = cumDist[bestI];
+    final trimmedEndM = math.max(0.0, totalPlanarDist - cumDist[bestJ]);
+
+    return LoopCaptured(
+      polygons: faces,
+      areaM2: totalAreaM2,
+      reason: LoopClosureReason.tailTrimmedLoop,
+      closingChord: bestGap > 25.0 ? (pts[bestJ], pts[bestI]) : null,
+      trimmedStartMeters: trimmedStartM,
+      trimmedEndMeters: trimmedEndM,
+    );
+  }
+
+  return null;
 }
 
 bool _segmentsIntersectOrTouch(_Xy a1, _Xy a2, _Xy b1, _Xy b2) {

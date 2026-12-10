@@ -8,6 +8,7 @@ import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
+import 'package:velasso/domain/use_cases/bike_anti_cheat.dart';
 import 'package:velasso/domain/use_cases/loop_detector.dart';
 
 class MapViewModel extends ChangeNotifier {
@@ -35,11 +36,19 @@ class MapViewModel extends ChangeNotifier {
   Future<void> _refreshCurrentViewerRole() async {
     if (!_repo.isAuthenticated) {
       _isCurrentUserAdmin = false;
+      _reclaimTargets = const <ReclaimTarget>[];
+      _showReclaimOverlay = false;
+      _selectedReclaimIndex = 0;
       return;
     }
     try {
       final profile = await _repo.fetchCurrentProfile();
       _isCurrentUserAdmin = profile?.isAdmin == true;
+      _reclaimTargets = await _repo.fetchMyReclaimTargets();
+      if (_reclaimTargets.isEmpty) {
+        _showReclaimOverlay = false;
+        _selectedReclaimIndex = 0;
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -90,6 +99,79 @@ class MapViewModel extends ChangeNotifier {
 
   RideSubmissionResult? _lastSubmission;
   RideSubmissionResult? get lastSubmission => _lastSubmission;
+
+  List<ReclaimTarget> _reclaimTargets = const <ReclaimTarget>[];
+  List<ReclaimTarget> get reclaimTargets => _reclaimTargets;
+
+  bool _showReclaimOverlay = false;
+  bool get showReclaimOverlay => _showReclaimOverlay;
+
+  int _selectedReclaimIndex = 0;
+  ReclaimTarget? get selectedReclaimTarget =>
+      (_showReclaimOverlay &&
+              _reclaimTargets.isNotEmpty &&
+              _selectedReclaimIndex < _reclaimTargets.length)
+          ? _reclaimTargets[_selectedReclaimIndex]
+          : null;
+
+  double get totalReclaimableAreaM2 => _reclaimTargets.fold<double>(
+        0,
+        (sum, item) => sum + item.lostAreaM2,
+      );
+
+  AreaKingSummary? get viewportAreaKing {
+    final active = _territories
+        .where((t) => t.areaM2 > 0 && t.freshness != TerritoryFreshness.stale)
+        .toList(growable: false);
+    if (active.isEmpty) return null;
+
+    var leader = active.first;
+    var totalActive = 0.0;
+    for (final item in active) {
+      totalActive += item.areaM2;
+      if (item.areaM2 > leader.areaM2) {
+        leader = item;
+      }
+    }
+    final pct = totalActive > 0
+        ? ((leader.areaM2 / totalActive) * 100).round().clamp(1, 100)
+        : 100;
+    return AreaKingSummary(
+      id: leader.id,
+      title: leader.title,
+      colorHex: leader.colorHex,
+      areaM2: leader.areaM2,
+      sharePercent: pct,
+    );
+  }
+
+  TerritoryFeature? findTerritoryById(String id) {
+    return _territories.where((t) => t.id == id).firstOrNull;
+  }
+
+  void toggleReclaimOverlay() {
+    if (_reclaimTargets.isEmpty) return;
+    _showReclaimOverlay = !_showReclaimOverlay;
+    if (_showReclaimOverlay) {
+      _selectedTerritory = null;
+      _selectedClub = null;
+      _selectedReclaimIndex = 0;
+    }
+    notifyListeners();
+  }
+
+  void nextReclaimTarget() {
+    if (_reclaimTargets.isEmpty) return;
+    _showReclaimOverlay = true;
+    _selectedReclaimIndex = (_selectedReclaimIndex + 1) % _reclaimTargets.length;
+    notifyListeners();
+  }
+
+  void closeReclaimOverlay() {
+    if (!_showReclaimOverlay) return;
+    _showReclaimOverlay = false;
+    notifyListeners();
+  }
 
   bool _isLoading = false;
   bool get isLoading => _isLoading;
@@ -310,6 +392,13 @@ class MapViewModel extends ChangeNotifier {
         await loadTerritories();
       }
 
+      if (_repo.isAuthenticated) {
+        _reclaimTargets = await _repo.fetchMyReclaimTargets();
+        if (_reclaimTargets.isEmpty) {
+          _showReclaimOverlay = false;
+        }
+      }
+
       onRideSubmitted?.call();
       return true;
     } catch (e) {
@@ -338,17 +427,44 @@ class MapViewModel extends ChangeNotifier {
     if (isRideArchival(prepared.ride.startedAt)) {
       return 'Архивный заезд (старше ${AppConfig.territoryFreshnessDays} дней): сохранится в «Заезды» с телеметрией, но территорию захватывают только свежие заезды.';
     }
-    return describePendingLoop(prepared.loopResult);
+    if (prepared.ride.recommendedModerationStatus == 'rejected') {
+      final reasons = prepared.ride.antiCheatFlags
+          .take(2)
+          .map(describeBikeAntiCheatFlag)
+          .join(', ');
+      return 'Античит отклонил захват карты${reasons.isNotEmpty ? " ($reasons)" : ""}: заезд сохранится только в личную историю.';
+    }
+    final loopText = describePendingLoop(prepared.loopResult);
+    if (prepared.loopResult is LoopCaptured &&
+        prepared.ride.recommendedModerationStatus == 'manual_review') {
+      final reasons = prepared.ride.antiCheatFlags
+          .take(2)
+          .map(describeBikeAntiCheatFlag)
+          .join(', ');
+      return '$loopText · Отправится на проверку модератору${reasons.isNotEmpty ? " ($reasons)" : ""}.';
+    }
+    return loopText;
   }
 
   String describePendingLoop(LoopCaptureResult loop) {
     return switch (loop) {
-      LoopCaptured(:final areaM2, :final reason, :final closingChord) => switch (reason) {
+      LoopCaptured(
+        :final areaM2,
+        :final reason,
+        :final closingChord,
+        :final trimmedStartMeters,
+        :final trimmedEndMeters,
+      ) =>
+        switch (reason) {
           LoopClosureReason.startFinishProximity =>
             'Круг замкнут (старт–финиш ≤ 300 м): ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
           LoopClosureReason.smartArcChord =>
             'Умная дуга замкнута по прямой'
                 '${closingChord != null ? " (${(haversineDistanceMeters(closingChord.$1, closingChord.$2) / 1000).toStringAsFixed(1)} км ≤ 25%)" : ""}'
+                ': ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
+          LoopClosureReason.tailTrimmedLoop =>
+            'Петля выделена автоподрезкой хвостов'
+                '${(trimmedStartMeters + trimmedEndMeters) >= 50 ? " (−${((trimmedStartMeters + trimmedEndMeters) / 1000).toStringAsFixed(1)} км подъезда)" : ""}'
                 ': ${(areaM2 / 1000000).toStringAsFixed(2)} км²',
         },
       LoopNotClosed(:final gapMeters) =>
