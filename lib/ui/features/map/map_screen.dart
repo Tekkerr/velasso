@@ -2471,7 +2471,7 @@ class _SubmissionBanner extends StatelessWidget {
                     : blockedByNewer
                         ? 'Заезд сохранён в историю, но эта зона уже занята более свежим заездом соперника.'
                         : sharedWithCount > 0
-                            ? 'Совместный заезд: пересечение поделено полосками (ваш вклад +${formatArea(effectiveGainM2 > 0 ? effectiveGainM2 : capturedAreaM2)})!'
+                            ? 'Общий день на маршруте: пересечение поделено полосками (ваш вклад +${formatArea(effectiveGainM2 > 0 ? effectiveGainM2 : capturedAreaM2)})!'
                             : (capturedAreaM2 > 0
                                 ? 'Захвачено ${formatArea(capturedAreaM2)}'
                                     '${stolenAreaM2 > 0 ? ", отбито у соперников ${formatArea(stolenAreaM2)}" : ""}!'
