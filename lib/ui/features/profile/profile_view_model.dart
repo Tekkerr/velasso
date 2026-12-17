@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:velasso/core/utils/formatters.dart';
 import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/data/services/supabase_service.dart';
+import 'package:velasso/domain/models/onelap_models.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 
 class ProfileViewModel extends ChangeNotifier {
@@ -55,6 +57,28 @@ class ProfileViewModel extends ChangeNotifier {
   SocialAuthStatus _socialStatus = const SocialAuthStatus();
   SocialAuthStatus get socialStatus => _socialStatus;
 
+  OnelapConnectionStatus _onelapStatus = const OnelapConnectionStatus();
+  OnelapConnectionStatus get onelapStatus => _onelapStatus;
+
+  bool _isOnelapBusy = false;
+  bool get isOnelapBusy => _isOnelapBusy;
+
+  int _onelapSyncDone = 0;
+  int get onelapSyncDone => _onelapSyncDone;
+
+  int _onelapSyncTotal = 0;
+  int get onelapSyncTotal => _onelapSyncTotal;
+
+  String? _onelapBannerMessage;
+  String? _autoSyncAttemptedForUserId;
+  DateTime? _lastAutoSyncAt;
+
+  String? consumeOnelapBanner() {
+    final msg = _onelapBannerMessage;
+    _onelapBannerMessage = null;
+    return msg;
+  }
+
   String? _pendingTelegramState;
   String? _pendingTelegramBotUrl;
   String? get pendingTelegramBotUrl => _pendingTelegramBotUrl;
@@ -92,6 +116,15 @@ class ProfileViewModel extends ChangeNotifier {
       _clubs = await _repo.fetchClubs();
       _battles = await _repo.fetchRecentBattles();
       _socialStatus = await _repo.fetchSocialAuthStatus();
+      if (_repo.isAuthenticated) {
+        try {
+          _onelapStatus = await _repo.fetchOnelapStatus();
+        } catch (_) {}
+      } else {
+        _onelapStatus = const OnelapConnectionStatus();
+        _autoSyncAttemptedForUserId = null;
+        _lastAutoSyncAt = null;
+      }
       if (_profile?.isAdmin == true) {
         _adminDashboard = await _repo.fetchAdminDashboard();
       } else {
@@ -101,6 +134,197 @@ class ProfileViewModel extends ChangeNotifier {
       _errorMessage = 'Ошибка загрузки данных профиля: $e';
     } finally {
       _isLoading = false;
+      notifyListeners();
+    }
+
+    if (_repo.isAuthenticated &&
+        _onelapStatus.connected &&
+        _onelapStatus.autoSyncEnabled &&
+        !_onelapStatus.needsReauth) {
+      unawaited(triggerAutoSyncIfEligible());
+    }
+  }
+
+  Future<void> initializeAutoSync() async {
+    if (!_repo.isCloudConfigured || !_repo.isAuthenticated) return;
+    try {
+      _onelapStatus = await _repo.fetchOnelapStatus();
+      notifyListeners();
+      await triggerAutoSyncIfEligible();
+    } catch (_) {}
+  }
+
+  Future<void> triggerAutoSyncIfEligible() async {
+    final uid = _repo.currentUserId;
+    if (uid == null ||
+        !_repo.isAuthenticated ||
+        !_onelapStatus.connected ||
+        !_onelapStatus.autoSyncEnabled ||
+        _onelapStatus.needsReauth ||
+        _isOnelapBusy) {
+      return;
+    }
+
+    final now = DateTime.now();
+    if (_autoSyncAttemptedForUserId == uid &&
+        _lastAutoSyncAt != null &&
+        now.difference(_lastAutoSyncAt!) < const Duration(minutes: 10)) {
+      return;
+    }
+
+    _autoSyncAttemptedForUserId = uid;
+    _lastAutoSyncAt = now;
+    await syncOnelapNow(silent: true);
+  }
+
+  Future<bool> connectOnelap({
+    required String account,
+    required String password,
+  }) async {
+    final trimmed = account.trim();
+    if (trimmed.isEmpty || password.isEmpty || _isOnelapBusy) return false;
+    _isOnelapBusy = true;
+    _errorMessage = null;
+    _infoMessage = null;
+    notifyListeners();
+
+    try {
+      _onelapStatus = await _repo.connectOnelap(
+        account: trimmed,
+        password: password,
+        autoSyncEnabled: true,
+      );
+      _autoSyncAttemptedForUserId = _repo.currentUserId;
+      _lastAutoSyncAt = DateTime.now();
+      _infoMessage =
+          'OnelapFit подключён (${_onelapStatus.accountLabel ?? trimmed}). Загружаем заезды за 14 дней...';
+      _isOnelapBusy = false;
+      notifyListeners();
+      await syncOnelapNow(silent: false);
+      return true;
+    } catch (e) {
+      _errorMessage = '$e'.replaceFirst('Bad state: ', '');
+      _isOnelapBusy = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> syncOnelapNow({bool silent = false}) async {
+    if (!_repo.isAuthenticated || _isOnelapBusy) return;
+    _isOnelapBusy = true;
+    _onelapSyncDone = 0;
+    _onelapSyncTotal = 0;
+    if (!silent) {
+      _errorMessage = null;
+      _infoMessage = null;
+    }
+    notifyListeners();
+
+    try {
+      final summary = await _repo.syncOnelapRides(
+        days: 14,
+        onProgress: (done, total) {
+          _onelapSyncDone = done;
+          _onelapSyncTotal = total;
+          notifyListeners();
+        },
+      );
+
+      if (summary.updatedStatus != null) {
+        _onelapStatus = summary.updatedStatus!;
+      } else if (summary.needsReauth) {
+        _onelapStatus = _onelapStatus.copyWith(
+          lastSyncStatus: 'token_expired',
+          lastSyncError: summary.errorMessage,
+        );
+      }
+
+      if (summary.needsReauth) {
+        if (!silent) {
+          _errorMessage =
+              summary.errorMessage ?? 'Сессия OnelapFit истекла. Введите пароль повторно.';
+        }
+      } else if (summary.importedCount > 0) {
+        final areaStr = summary.claimedAreaM2 > 0
+            ? ' (+${formatArea(summary.claimedAreaM2)})'
+            : '';
+        final rateNote = summary.rateLimitedRemaining > 0
+            ? ' Осталось ${summary.rateLimitedRemaining} треков на следующий день (лимит 5/24 ч).'
+            : '';
+        final msg =
+            'OnelapFit: загружено ${summary.importedCount} заезд(ов)$areaStr.$rateNote';
+        if (silent) {
+          _onelapBannerMessage = msg;
+        } else {
+          _infoMessage = msg;
+        }
+        await loadAll();
+        onDataMutated?.call();
+      } else if (summary.rateLimitedRemaining > 0) {
+        if (!silent) {
+          _infoMessage = summary.errorMessage ??
+              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч).';
+        }
+      } else if (summary.failedCount > 0) {
+        if (!silent) {
+          _errorMessage =
+              'OnelapFit: не удалось загрузить ${summary.failedCount} трек(ов). ${summary.errorMessage ?? ''}'
+                  .trim();
+        }
+      } else if (!silent) {
+        if (summary.duplicateCount > 0 || summary.skippedNoGpsCount > 0) {
+          _infoMessage =
+              'OnelapFit синхронизирован: новых треков нет (дублей: ${summary.duplicateCount}, без GPS: ${summary.skippedNoGpsCount}).';
+        } else {
+          _infoMessage = 'OnelapFit: все треки за 14 дней уже синхронизированы.';
+        }
+      }
+    } catch (e) {
+      if (!silent) {
+        _errorMessage = 'Ошибка синхронизации OnelapFit: $e';
+      }
+    } finally {
+      _isOnelapBusy = false;
+      _onelapSyncDone = 0;
+      _onelapSyncTotal = 0;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setOnelapAutoSync(bool enabled) async {
+    if (!_repo.isAuthenticated || _isOnelapBusy) return;
+    _isOnelapBusy = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _onelapStatus = await _repo.updateOnelapSettings(autoSyncEnabled: enabled);
+      _infoMessage = enabled
+          ? 'Автосинхронизация OnelapFit при открытии включена.'
+          : 'Автосинхронизация OnelapFit отключена (можно запускать вручную).';
+    } catch (e) {
+      _errorMessage = 'Не удалось обновить настройку OnelapFit: $e';
+    } finally {
+      _isOnelapBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> disconnectOnelap() async {
+    if (!_repo.isAuthenticated || _isOnelapBusy) return;
+    _isOnelapBusy = true;
+    _errorMessage = null;
+    _infoMessage = null;
+    notifyListeners();
+    try {
+      _onelapStatus = await _repo.disconnectOnelap();
+      _autoSyncAttemptedForUserId = null;
+      _lastAutoSyncAt = null;
+      _infoMessage = 'Аккаунт OnelapFit отключён от Velasso.';
+    } catch (e) {
+      _errorMessage = 'Не удалось отключить OnelapFit: $e';
+    } finally {
+      _isOnelapBusy = false;
       notifyListeners();
     }
   }
@@ -182,6 +406,9 @@ class ProfileViewModel extends ChangeNotifier {
     cancelTelegramLogin();
     await _repo.signOut();
     _profile = null;
+    _onelapStatus = const OnelapConnectionStatus();
+    _autoSyncAttemptedForUserId = null;
+    _lastAutoSyncAt = null;
     notifyListeners();
   }
 

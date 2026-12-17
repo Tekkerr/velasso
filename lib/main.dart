@@ -50,6 +50,19 @@ class _VelassoAppState extends State<VelassoApp> {
   late final RidesViewModel _ridesViewModel;
   late final ProfileViewModel _profileViewModel;
   late final GoRouter _router;
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+
+  void _onProfileChanged() {
+    final banner = _profileViewModel.consumeOnelapBanner();
+    if (banner == null) return;
+    _messengerKey.currentState?.showSnackBar(
+      SnackBar(
+        content: Text(banner),
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -57,17 +70,22 @@ class _VelassoAppState extends State<VelassoApp> {
     _themeController = ThemeController();
     _recordViewModel = RecordViewModel(repository: widget.repository);
     late final MapViewModel mapVm;
+    late final RidesViewModel ridesVm;
     _profileViewModel = ProfileViewModel(
       repository: widget.repository,
-      onDataMutated: () => mapVm.loadTerritories(),
+      onDataMutated: () {
+        mapVm.loadTerritories();
+        ridesVm.loadRides();
+      },
     );
-    _ridesViewModel = RidesViewModel(
+    ridesVm = RidesViewModel(
       repository: widget.repository,
       onRideDeleted: () {
         mapVm.loadTerritories();
         _profileViewModel.loadAll();
       },
     );
+    _ridesViewModel = ridesVm;
     mapVm = MapViewModel(
       repository: widget.repository,
       onRideSubmitted: () {
@@ -76,6 +94,12 @@ class _VelassoAppState extends State<VelassoApp> {
       },
     );
     _mapViewModel = mapVm;
+    _profileViewModel.addListener(_onProfileChanged);
+    if (widget.repository.isCloudConfigured && widget.repository.isAuthenticated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _profileViewModel.initializeAutoSync();
+      });
+    }
     _router = createVelassoRouter(
       themeController: _themeController,
       mapViewModel: _mapViewModel,
@@ -88,6 +112,7 @@ class _VelassoAppState extends State<VelassoApp> {
 
   @override
   void dispose() {
+    _profileViewModel.removeListener(_onProfileChanged);
     _router.dispose();
     _themeController.dispose();
     _mapViewModel.dispose();
@@ -104,6 +129,7 @@ class _VelassoAppState extends State<VelassoApp> {
       builder: (context, _) {
         return MaterialApp.router(
           title: 'Velasso',
+          scaffoldMessengerKey: _messengerKey,
           debugShowCheckedModeBanner: false,
           scrollBehavior: const MaterialScrollBehavior().copyWith(
             dragDevices: <PointerDeviceKind>{

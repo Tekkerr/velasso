@@ -25,6 +25,7 @@
 | `public.seasons` | Активные и прошедшие сезоны турнира доступны всем (`SELECT`) | Прямая запись с клиента отозвана; управляется серверными `SECURITY DEFINER` функциями |
 | `public.daily_zone_awards` | Журнал ежедневных начислений очков за радиус доступен всем (`SELECT`) | Прямая запись с клиента отозвана; заполняется только ночным `pg_cron` и серверными RPC |
 | `public.auth_sessions` | **Полностью закрыта от клиентов** (`REVOKE ALL` + явная ограничительная политика `AS RESTRICTIVE USING (false)`) | Только Edge-функции с `service_role` |
+| `public.onelap_connections` | **Полностью закрыта от клиентов** (`REVOKE ALL` + явная ограничительная политика `AS RESTRICTIVE USING (false)`) | Только Edge-функция `onelap-sync` с `service_role` после проверки JWT |
 
 Дополнительно ограничены права на функции (`20261203000002`, `20261203000008`, `20261203000012`):
 * Триггер `public.handle_new_user()` и внутренние функции начисления очков (`ensure_current_season`, `award_daily_territory_points`, `assert_is_admin`) отозваны у `PUBLIC`, `anon` и `authenticated`.
@@ -53,7 +54,8 @@
 
 ## 5. Секреты и клиентская сборка
 
-* Приватные ключи (`TELEGRAM_BOT_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, OAuth-секреты) никогда не попадают в репозиторий Git и клиентский код, они хранятся исключительно в **Supabase Edge Function Secrets**.
+* Приватные ключи (`TELEGRAM_BOT_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, `ONELAP_TOKEN_SECRET`, OAuth-секреты) никогда не попадают в репозиторий Git и клиентский код, они хранятся исключительно в **Supabase Edge Function Secrets**.
+* **Синхронизация OnelapFit (`onelap-sync`):** пароль пользователя от OnelapFit никогда не сохраняется в базе; сохраняется только токен сессии, зашифрованный `AES-256-GCM` в `public.onelap_connections`. Запросы к Edge-функции авторизуются по JWT Supabase; скачивание `.FIT` защищено от SSRF (клиент передаёт только `file_key`, URL берётся только из доверенного ответа OnelapFit, проверяется `https://`, сигнатура `.FIT`, заголовок длины и лимит 10 МБ).
 * Локальный файл `.env.local` с публичным адресом и publishable-ключом исключён из Git через `.gitignore`.
 * В `analysis_options.yaml` включены строгие проверки типов Dart (`strict-casts`, `strict-inference`, `strict-raw-types`).
 

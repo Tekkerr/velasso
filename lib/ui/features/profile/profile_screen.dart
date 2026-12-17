@@ -49,6 +49,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _inviteCtrl = TextEditingController();
   final _qaEmailCtrl = TextEditingController();
   final _qaPassCtrl = TextEditingController();
+  final _onelapAccountCtrl = TextEditingController();
+  final _onelapPasswordCtrl = TextEditingController();
   bool _showQaLogin = false;
 
   _TournamentSortColumn _sortColumn = _TournamentSortColumn.points;
@@ -68,7 +70,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _inviteCtrl.dispose();
     _qaEmailCtrl.dispose();
     _qaPassCtrl.dispose();
+    _onelapAccountCtrl.dispose();
+    _onelapPasswordCtrl.dispose();
     super.dispose();
+  }
+
+  String _formatSyncTime(DateTime dt) {
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    return '$dd.$mm · $hh:$min';
+  }
+
+  Future<void> _confirmDisconnectOnelap(
+    BuildContext context,
+    ProfileViewModel vm,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Отключить OnelapFit?'),
+        content: const Text(
+          'Автосинхронизация новых заездов остановится, а токен сессии будет удалён. Уже загруженные в Velasso треки и территории сохранятся.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Отключить'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await vm.disconnectOnelap();
+    }
   }
 
   Color _parseColor(String hex) {
@@ -141,6 +181,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _buildAuthCard(vm, c)
                   else if (vm.profile != null) ...<Widget>[
                     _buildProfileCard(vm, c),
+                    const SizedBox(height: 14),
+                    _buildOnelapCard(vm, c),
                     if (vm.profile!.isAdmin) ...<Widget>[
                       const SizedBox(height: 14),
                       _buildAdminCard(vm, c),
@@ -465,6 +507,253 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOnelapCard(ProfileViewModel vm, VelassoColors c) {
+    final status = vm.onelapStatus;
+    final needsReauth = status.needsReauth;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(Icons.sync_rounded, size: 19, color: c.cyan),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Синхронизация OnelapFit',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: c.ink,
+                      ),
+                    ),
+                  ],
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: (status.connected
+                            ? (needsReauth ? c.heartCoral : c.emerald)
+                            : c.cyan)
+                        .withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    status.connected
+                        ? (needsReauth ? 'Нужен повторный вход' : 'Подключено')
+                        : 'Geoid / Magene',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: status.connected
+                          ? (needsReauth ? c.heartCoral : c.emerald)
+                          : c.cyan,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (!status.connected) ...<Widget>[
+              Text(
+                'Подключите международный аккаунт OnelapFit (onelap.com): оригинальные .FIT-треки с велокомпа за последние 14 дней будут подтягиваться автоматически при открытии Velasso и проходить проверку Smart Arc и античита. Пароль не сохраняется — на сервере хранится только зашифрованный токен.',
+                style: TextStyle(fontSize: 12.5, color: c.mutedInk),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _onelapAccountCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Email / логин OnelapFit',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _onelapPasswordCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Пароль OnelapFit',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  FilledButton.icon(
+                    onPressed: vm.isOnelapBusy
+                        ? null
+                        : () async {
+                            final ok = await vm.connectOnelap(
+                              account: _onelapAccountCtrl.text,
+                              password: _onelapPasswordCtrl.text,
+                            );
+                            if (ok) {
+                              _onelapPasswordCtrl.clear();
+                            }
+                          },
+                    icon: const Icon(Icons.link_rounded, size: 18),
+                    label: Text(
+                      vm.isOnelapBusy
+                          ? 'Подключаем...'
+                          : 'Подключить OnelapFit',
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...<Widget>[
+              Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Text(
+                    'Аккаунт: ${status.accountLabel ?? 'OnelapFit'}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.ink,
+                    ),
+                  ),
+                  Text(
+                    'Импортировано ключей: ${status.syncedCount}',
+                    style: VelassoTheme.tabularMetricStyle.copyWith(
+                      fontSize: 13,
+                      color: c.emerald,
+                    ),
+                  ),
+                  if (status.lastSyncAt != null)
+                    Text(
+                      'Последний синк: ${_formatSyncTime(status.lastSyncAt!)}',
+                      style: VelassoTheme.tabularMetricStyle.copyWith(
+                        fontSize: 12.5,
+                        color: c.mutedInk,
+                      ),
+                    ),
+                ],
+              ),
+              if (status.lastSyncError != null &&
+                  status.lastSyncError!.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  status.lastSyncError!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: needsReauth ? c.heartCoral : c.mutedInk,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Container(
+                decoration: BoxDecoration(
+                  color: c.canvas,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: c.border),
+                ),
+                child: SwitchListTile(
+                  value: status.autoSyncEnabled,
+                  onChanged: vm.isOnelapBusy ? null : vm.setOnelapAutoSync,
+                  dense: true,
+                  title: const Text(
+                    'Автосинхронизация при открытии Velasso',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Проверяет новые .FIT за последние 14 дней при старте приложения.',
+                    style: TextStyle(fontSize: 11, color: c.mutedInk),
+                  ),
+                ),
+              ),
+              if (vm.isOnelapBusy) ...<Widget>[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: vm.onelapSyncTotal > 0
+                      ? vm.onelapSyncDone / vm.onelapSyncTotal
+                      : null,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  vm.onelapSyncTotal > 0
+                      ? 'Синхронизируем треки: ${vm.onelapSyncDone} из ${vm.onelapSyncTotal}...'
+                      : 'Проверяем новые заезды в OnelapFit...',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(
+                    fontSize: 12,
+                    color: c.mutedInk,
+                  ),
+                ),
+              ],
+              if (needsReauth) ...<Widget>[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _onelapPasswordCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Пароль OnelapFit для обновления сессии',
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ] else
+                const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (needsReauth)
+                    FilledButton.icon(
+                      onPressed: vm.isOnelapBusy
+                          ? null
+                          : () async {
+                              final account = _onelapAccountCtrl.text.trim().isNotEmpty
+                                  ? _onelapAccountCtrl.text.trim()
+                                  : (status.accountLabel ?? '');
+                              final ok = await vm.connectOnelap(
+                                account: account,
+                                password: _onelapPasswordCtrl.text,
+                              );
+                              if (ok) {
+                                _onelapPasswordCtrl.clear();
+                              }
+                            },
+                      icon: const Icon(Icons.refresh_rounded, size: 17),
+                      label: const Text('Обновить вход'),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: vm.isOnelapBusy
+                          ? null
+                          : () => vm.syncOnelapNow(silent: false),
+                      icon: const Icon(Icons.sync_rounded, size: 17),
+                      label: const Text('Синхронизировать сейчас'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: vm.isOnelapBusy
+                        ? null
+                        : () => _confirmDisconnectOnelap(context, vm),
+                    icon: const Icon(Icons.link_off_rounded, size: 17),
+                    label: const Text('Отключить'),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

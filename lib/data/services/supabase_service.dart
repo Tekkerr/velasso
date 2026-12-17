@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:velasso/core/config/app_config.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
+import 'package:velasso/domain/models/onelap_models.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 import 'package:velasso/domain/models/track_point.dart';
@@ -744,6 +745,185 @@ class SupabaseService {
       'club_id': club['id'],
     }).eq('id', user.id);
     return true;
+  }
+
+  Map<String, String> _authorizedEdgeHeaders() {
+    final token = _client.auth.currentSession?.accessToken;
+    if (token == null || token.isEmpty) {
+      throw StateError('Войдите в аккаунт, чтобы управлять синхронизацией OnelapFit.');
+    }
+    return <String, String>{
+      'apikey': AppConfig.supabasePublishableKey,
+      'Authorization': 'Bearer $token',
+      'Content-Type': 'application/json',
+    };
+  }
+
+  Uri _onelapEdgeUri(String action) =>
+      Uri.parse('${AppConfig.supabaseUrl}/functions/v1/onelap-sync?action=$action');
+
+  Map<String, dynamic> _decodeEdgeJson(http.Response resp) {
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is! Map) {
+      throw StateError('Некорректный ответ сервера OnelapFit.');
+    }
+    final map = Map<String, dynamic>.from(decoded);
+    if (resp.statusCode == 401 && map['needs_reauth'] == true) {
+      throw OnelapTokenExpiredException(
+        map['message'] as String? ?? 'Сессия OnelapFit истекла.',
+      );
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw StateError(
+        map['message'] as String? ??
+            map['error'] as String? ??
+            'Ошибка OnelapFit (${resp.statusCode}).',
+      );
+    }
+    return map;
+  }
+
+  Future<OnelapConnectionStatus> fetchOnelapStatus() async {
+    if (!_initialized || currentUser == null) {
+      return const OnelapConnectionStatus();
+    }
+    final resp = await http
+        .get(_onelapEdgeUri('status'), headers: _authorizedEdgeHeaders())
+        .timeout(const Duration(seconds: 12));
+    return OnelapConnectionStatus.fromJson(_decodeEdgeJson(resp));
+  }
+
+  Future<OnelapConnectionStatus> connectOnelap({
+    required String account,
+    required String password,
+    bool autoSyncEnabled = true,
+  }) async {
+    if (!_initialized) {
+      throw StateError('Supabase не настроен.');
+    }
+    final resp = await http
+        .post(
+          _onelapEdgeUri('connect'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'account': account.trim(),
+            'password': password,
+            'auto_sync_enabled': autoSyncEnabled,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return OnelapConnectionStatus.fromJson(_decodeEdgeJson(resp));
+  }
+
+  Future<OnelapConnectionStatus> disconnectOnelap() async {
+    if (!_initialized) return const OnelapConnectionStatus();
+    final resp = await http
+        .post(
+          _onelapEdgeUri('disconnect'),
+          headers: _authorizedEdgeHeaders(),
+          body: '{}',
+        )
+        .timeout(const Duration(seconds: 12));
+    return OnelapConnectionStatus.fromJson(_decodeEdgeJson(resp));
+  }
+
+  Future<OnelapConnectionStatus> updateOnelapSettings({
+    required bool autoSyncEnabled,
+  }) async {
+    if (!_initialized) return const OnelapConnectionStatus();
+    final resp = await http
+        .post(
+          _onelapEdgeUri('settings'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'auto_sync_enabled': autoSyncEnabled,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    return OnelapConnectionStatus.fromJson(_decodeEdgeJson(resp));
+  }
+
+  Future<OnelapPendingResult> fetchOnelapPendingActivities({
+    int days = 14,
+    bool includeSynced = false,
+  }) async {
+    if (!_initialized) {
+      throw StateError('Supabase не настроен.');
+    }
+    final resp = await http
+        .post(
+          _onelapEdgeUri('pending'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'days': days,
+            'include_synced': includeSynced,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    final map = _decodeEdgeJson(resp);
+    final rawList = map['pending'];
+    final pending = rawList is List
+        ? rawList
+            .whereType<Map<dynamic, dynamic>>()
+            .map(
+              (item) => OnelapPendingActivity.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .toList(growable: false)
+        : const <OnelapPendingActivity>[];
+    return OnelapPendingResult(
+      totalInWindow: (map['total_in_window'] as num?)?.toInt() ?? pending.length,
+      pending: pending,
+      syncedCount: (map['synced_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<Uint8List> downloadOnelapFitBytes({
+    required String fileKey,
+    int days = 14,
+  }) async {
+    if (!_initialized) {
+      throw StateError('Supabase не настроен.');
+    }
+    final resp = await http
+        .post(
+          _onelapEdgeUri('download'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'file_key': fileKey,
+            'days': days,
+          }),
+        )
+        .timeout(const Duration(seconds: 40));
+
+    if (resp.statusCode == 200) {
+      return resp.bodyBytes;
+    }
+    _decodeEdgeJson(resp);
+    throw StateError('Не удалось скачать .FIT-файл ($fileKey).');
+  }
+
+  Future<OnelapConnectionStatus> markOnelapSynced({
+    required List<String> fileKeys,
+    required int importedCount,
+    String status = 'ok',
+    String? errorMessage,
+  }) async {
+    if (!_initialized) return const OnelapConnectionStatus();
+    final resp = await http
+        .post(
+          _onelapEdgeUri('mark_synced'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'file_keys': fileKeys,
+            'imported_count': importedCount,
+            'status': status,
+            'error_message': errorMessage,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    return OnelapConnectionStatus.fromJson(_decodeEdgeJson(resp));
   }
 
   List<List<List<LatLngPoint>>> _parseGeometryToPolygons(Map<String, dynamic> geom) =>

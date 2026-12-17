@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:velasso/data/services/supabase_service.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
+import 'package:velasso/domain/models/onelap_models.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 import 'package:velasso/domain/models/track_point.dart';
@@ -180,6 +181,173 @@ class VelassoRepository {
 
   Future<bool> joinClubByInviteCode(String inviteCode) =>
       _supabase.joinClubByInviteCode(inviteCode);
+
+  Future<OnelapConnectionStatus> fetchOnelapStatus() =>
+      _supabase.fetchOnelapStatus();
+
+  Future<OnelapConnectionStatus> connectOnelap({
+    required String account,
+    required String password,
+    bool autoSyncEnabled = true,
+  }) =>
+      _supabase.connectOnelap(
+        account: account,
+        password: password,
+        autoSyncEnabled: autoSyncEnabled,
+      );
+
+  Future<OnelapConnectionStatus> disconnectOnelap() =>
+      _supabase.disconnectOnelap();
+
+  Future<OnelapConnectionStatus> updateOnelapSettings({
+    required bool autoSyncEnabled,
+  }) =>
+      _supabase.updateOnelapSettings(autoSyncEnabled: autoSyncEnabled);
+
+  Future<OnelapSyncSummary> syncOnelapRides({
+    int days = 14,
+    bool includeSynced = false,
+    void Function(int processed, int total)? onProgress,
+  }) async {
+    if (!isAuthenticated) {
+      throw StateError('Войдите в аккаунт для синхронизации OnelapFit.');
+    }
+
+    final OnelapPendingResult pendingResult;
+    try {
+      pendingResult = await _supabase.fetchOnelapPendingActivities(
+        days: days,
+        includeSynced: includeSynced,
+      );
+    } on OnelapTokenExpiredException catch (e) {
+      return OnelapSyncSummary(
+        totalFound: 0,
+        importedCount: 0,
+        duplicateCount: 0,
+        skippedNoGpsCount: 0,
+        failedCount: 0,
+        rateLimitedRemaining: 0,
+        claimedAreaM2: 0,
+        needsReauth: true,
+        errorMessage: e.message,
+      );
+    }
+
+    final pending = pendingResult.pending;
+    if (pending.isEmpty) {
+      final updated = await _supabase.markOnelapSynced(
+        fileKeys: const <String>[],
+        importedCount: 0,
+        status: 'ok',
+      );
+      return OnelapSyncSummary(
+        totalFound: 0,
+        importedCount: 0,
+        duplicateCount: 0,
+        skippedNoGpsCount: 0,
+        failedCount: 0,
+        rateLimitedRemaining: 0,
+        claimedAreaM2: 0,
+        updatedStatus: updated,
+      );
+    }
+
+    final completedKeys = <String>[];
+    var importedCount = 0;
+    var duplicateCount = 0;
+    var skippedNoGpsCount = 0;
+    var failedCount = 0;
+    var rateLimitedRemaining = 0;
+    var claimedAreaM2 = 0.0;
+    String? firstError;
+
+    for (var i = 0; i < pending.length; i++) {
+      final item = pending[i];
+      onProgress?.call(i, pending.length);
+
+      try {
+        final bytes = await _supabase.downloadOnelapFitBytes(
+          fileKey: item.fileKey,
+          days: days,
+        );
+        final ParsedRideWithLoop prepared;
+        try {
+          prepared = await parseRideFileAsync(
+            bytes: bytes,
+            fileName: item.fileName,
+          );
+        } on RideParseException {
+          skippedNoGpsCount++;
+          completedKeys.add(item.fileKey);
+          continue;
+        }
+
+        final result = await submitParsedRide(prepared);
+        switch (result) {
+          case RideClaimed():
+            importedCount++;
+            claimedAreaM2 += result.effectiveGainM2;
+            completedKeys.add(item.fileKey);
+          case RideDuplicate():
+            duplicateCount++;
+            completedKeys.add(item.fileKey);
+        }
+      } on OnelapTokenExpiredException catch (e) {
+        final updated = await _supabase.markOnelapSynced(
+          fileKeys: completedKeys,
+          importedCount: importedCount,
+          status: 'token_expired',
+          errorMessage: e.message,
+        );
+        return OnelapSyncSummary(
+          totalFound: pending.length,
+          importedCount: importedCount,
+          duplicateCount: duplicateCount,
+          skippedNoGpsCount: skippedNoGpsCount,
+          failedCount: failedCount,
+          rateLimitedRemaining: 0,
+          claimedAreaM2: claimedAreaM2,
+          needsReauth: true,
+          errorMessage: e.message,
+          updatedStatus: updated,
+        );
+      } catch (e) {
+        final msg = e.toString();
+        if (msg.contains('Daily ride upload limit reached')) {
+          rateLimitedRemaining = pending.length - i;
+          firstError ??=
+              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч). Остальные ($rateLimitedRemaining) догрузятся позже.';
+          break;
+        }
+        failedCount++;
+        firstError ??= msg;
+      }
+    }
+
+    onProgress?.call(pending.length, pending.length);
+
+    final status = (failedCount > 0 && importedCount == 0 && duplicateCount == 0)
+        ? 'error'
+        : 'ok';
+    final updatedStatus = await _supabase.markOnelapSynced(
+      fileKeys: completedKeys,
+      importedCount: importedCount,
+      status: status,
+      errorMessage: firstError,
+    );
+
+    return OnelapSyncSummary(
+      totalFound: pending.length,
+      importedCount: importedCount,
+      duplicateCount: duplicateCount,
+      skippedNoGpsCount: skippedNoGpsCount,
+      failedCount: failedCount,
+      rateLimitedRemaining: rateLimitedRemaining,
+      claimedAreaM2: claimedAreaM2,
+      errorMessage: firstError,
+      updatedStatus: updatedStatus,
+    );
+  }
 }
 
 class _ParseArgs {
