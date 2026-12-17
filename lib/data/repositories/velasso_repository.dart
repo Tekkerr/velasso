@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:velasso/data/services/supabase_service.dart';
+import 'package:velasso/domain/models/dodofo_models.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/onelap_models.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
@@ -337,6 +338,177 @@ class VelassoRepository {
     );
 
     return OnelapSyncSummary(
+      totalFound: pending.length,
+      importedCount: importedCount,
+      duplicateCount: duplicateCount,
+      skippedNoGpsCount: skippedNoGpsCount,
+      failedCount: failedCount,
+      rateLimitedRemaining: rateLimitedRemaining,
+      claimedAreaM2: claimedAreaM2,
+      errorMessage: firstError,
+      updatedStatus: updatedStatus,
+    );
+  }
+
+  Future<DodofoConnectionStatus> fetchDodofoStatus() =>
+      _supabase.fetchDodofoStatus();
+
+  Future<DodofoConnectionStatus> connectDodofo({
+    required String email,
+    required String password,
+    String? captchaToken,
+    String? captchaAnswer,
+    bool autoSyncEnabled = true,
+  }) =>
+      _supabase.connectDodofo(
+        email: email,
+        password: password,
+        captchaToken: captchaToken,
+        captchaAnswer: captchaAnswer,
+        autoSyncEnabled: autoSyncEnabled,
+      );
+
+  Future<DodofoConnectionStatus> disconnectDodofo() =>
+      _supabase.disconnectDodofo();
+
+  Future<DodofoConnectionStatus> updateDodofoSettings({
+    required bool autoSyncEnabled,
+  }) =>
+      _supabase.updateDodofoSettings(autoSyncEnabled: autoSyncEnabled);
+
+  Future<DodofoSyncSummary> syncDodofoRides({
+    int days = 14,
+    bool includeSynced = false,
+    void Function(int processed, int total)? onProgress,
+  }) async {
+    if (!isAuthenticated) {
+      throw StateError('Войдите в аккаунт для синхронизации Dodofo.');
+    }
+
+    final DodofoPendingResult pendingResult;
+    try {
+      pendingResult = await _supabase.fetchDodofoPendingActivities(
+        days: days,
+        includeSynced: includeSynced,
+      );
+    } on DodofoTokenExpiredException catch (e) {
+      return DodofoSyncSummary(
+        totalFound: 0,
+        importedCount: 0,
+        duplicateCount: 0,
+        skippedNoGpsCount: 0,
+        failedCount: 0,
+        rateLimitedRemaining: 0,
+        claimedAreaM2: 0,
+        needsReauth: true,
+        errorMessage: e.message,
+      );
+    }
+
+    final pending = pendingResult.pending;
+    if (pending.isEmpty) {
+      final updated = await _supabase.markDodofoSynced(
+        activityIds: const <String>[],
+        importedCount: 0,
+        status: 'ok',
+      );
+      return DodofoSyncSummary(
+        totalFound: 0,
+        importedCount: 0,
+        duplicateCount: 0,
+        skippedNoGpsCount: 0,
+        failedCount: 0,
+        rateLimitedRemaining: 0,
+        claimedAreaM2: 0,
+        updatedStatus: updated,
+      );
+    }
+
+    final completedIds = <String>[];
+    var importedCount = 0;
+    var duplicateCount = 0;
+    var skippedNoGpsCount = 0;
+    var failedCount = 0;
+    var rateLimitedRemaining = 0;
+    var claimedAreaM2 = 0.0;
+    String? firstError;
+
+    for (var i = 0; i < pending.length; i++) {
+      final item = pending[i];
+      onProgress?.call(i, pending.length);
+
+      try {
+        final track = await _supabase.downloadDodofoTrack(
+          activityId: item.activityId,
+          fallbackFileName: item.fileName,
+        );
+        final ParsedRideWithLoop prepared;
+        try {
+          prepared = await parseRideFileAsync(
+            bytes: track.bytes,
+            fileName: track.fileName,
+          );
+        } on RideParseException {
+          skippedNoGpsCount++;
+          completedIds.add(item.activityId);
+          continue;
+        }
+
+        final result = await submitParsedRide(prepared);
+        switch (result) {
+          case RideClaimed():
+            importedCount++;
+            claimedAreaM2 += result.effectiveGainM2;
+            completedIds.add(item.activityId);
+          case RideDuplicate():
+            duplicateCount++;
+            completedIds.add(item.activityId);
+        }
+      } on DodofoTokenExpiredException catch (e) {
+        final updated = await _supabase.markDodofoSynced(
+          activityIds: completedIds,
+          importedCount: importedCount,
+          status: 'token_expired',
+          errorMessage: e.message,
+        );
+        return DodofoSyncSummary(
+          totalFound: pending.length,
+          importedCount: importedCount,
+          duplicateCount: duplicateCount,
+          skippedNoGpsCount: skippedNoGpsCount,
+          failedCount: failedCount,
+          rateLimitedRemaining: 0,
+          claimedAreaM2: claimedAreaM2,
+          needsReauth: true,
+          errorMessage: e.message,
+          updatedStatus: updated,
+        );
+      } catch (e) {
+        final msg = e.toString();
+        if (msg.contains('Daily ride upload limit reached')) {
+          rateLimitedRemaining = pending.length - i;
+          firstError ??=
+              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч). Остальные ($rateLimitedRemaining) догрузятся позже.';
+          break;
+        }
+        failedCount++;
+        firstError ??= msg;
+      }
+    }
+
+    onProgress?.call(pending.length, pending.length);
+
+    final status = (failedCount > 0 && importedCount == 0 && duplicateCount == 0)
+        ? 'error'
+        : 'ok';
+    final updatedStatus = await _supabase.markDodofoSynced(
+      activityIds: completedIds,
+      importedCount: importedCount,
+      status: status,
+      errorMessage: firstError,
+    );
+
+    return DodofoSyncSummary(
       totalFound: pending.length,
       importedCount: importedCount,
       duplicateCount: duplicateCount,

@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:velasso/core/utils/formatters.dart';
 import 'package:velasso/data/repositories/velasso_repository.dart';
 import 'package:velasso/data/services/supabase_service.dart';
+import 'package:velasso/domain/models/dodofo_models.dart';
 import 'package:velasso/domain/models/onelap_models.dart';
 import 'package:velasso/domain/models/territory_models.dart';
 
@@ -69,13 +70,33 @@ class ProfileViewModel extends ChangeNotifier {
   int _onelapSyncTotal = 0;
   int get onelapSyncTotal => _onelapSyncTotal;
 
-  String? _onelapBannerMessage;
+  final List<String> _syncBanners = <String>[];
   String? _autoSyncAttemptedForUserId;
   DateTime? _lastAutoSyncAt;
 
+  DodofoConnectionStatus _dodofoStatus = const DodofoConnectionStatus();
+  DodofoConnectionStatus get dodofoStatus => _dodofoStatus;
+
+  bool _isDodofoBusy = false;
+  bool get isDodofoBusy => _isDodofoBusy;
+
+  int _dodofoSyncDone = 0;
+  int get dodofoSyncDone => _dodofoSyncDone;
+
+  int _dodofoSyncTotal = 0;
+  int get dodofoSyncTotal => _dodofoSyncTotal;
+
+  String? _dodofoCaptchaToken;
+  String? _dodofoCaptchaQuestion;
+  String? get dodofoCaptchaQuestion => _dodofoCaptchaQuestion;
+
+  String? _dodofoAutoSyncAttemptedForUserId;
+  DateTime? _lastDodofoAutoSyncAt;
+
   String? consumeOnelapBanner() {
-    final msg = _onelapBannerMessage;
-    _onelapBannerMessage = null;
+    if (_syncBanners.isEmpty) return null;
+    final msg = _syncBanners.join('\n');
+    _syncBanners.clear();
     return msg;
   }
 
@@ -120,10 +141,18 @@ class ProfileViewModel extends ChangeNotifier {
         try {
           _onelapStatus = await _repo.fetchOnelapStatus();
         } catch (_) {}
+        try {
+          _dodofoStatus = await _repo.fetchDodofoStatus();
+        } catch (_) {}
       } else {
         _onelapStatus = const OnelapConnectionStatus();
         _autoSyncAttemptedForUserId = null;
         _lastAutoSyncAt = null;
+        _dodofoStatus = const DodofoConnectionStatus();
+        _dodofoCaptchaToken = null;
+        _dodofoCaptchaQuestion = null;
+        _dodofoAutoSyncAttemptedForUserId = null;
+        _lastDodofoAutoSyncAt = null;
       }
       if (_profile?.isAdmin == true) {
         _adminDashboard = await _repo.fetchAdminDashboard();
@@ -138,9 +167,12 @@ class ProfileViewModel extends ChangeNotifier {
     }
 
     if (_repo.isAuthenticated &&
-        _onelapStatus.connected &&
-        _onelapStatus.autoSyncEnabled &&
-        !_onelapStatus.needsReauth) {
+        ((_onelapStatus.connected &&
+                _onelapStatus.autoSyncEnabled &&
+                !_onelapStatus.needsReauth) ||
+            (_dodofoStatus.connected &&
+                _dodofoStatus.autoSyncEnabled &&
+                !_dodofoStatus.needsReauth))) {
       unawaited(triggerAutoSyncIfEligible());
     }
   }
@@ -149,32 +181,47 @@ class ProfileViewModel extends ChangeNotifier {
     if (!_repo.isCloudConfigured || !_repo.isAuthenticated) return;
     try {
       _onelapStatus = await _repo.fetchOnelapStatus();
-      notifyListeners();
-      await triggerAutoSyncIfEligible();
     } catch (_) {}
+    try {
+      _dodofoStatus = await _repo.fetchDodofoStatus();
+    } catch (_) {}
+    notifyListeners();
+    await triggerAutoSyncIfEligible();
   }
 
   Future<void> triggerAutoSyncIfEligible() async {
     final uid = _repo.currentUserId;
-    if (uid == null ||
-        !_repo.isAuthenticated ||
-        !_onelapStatus.connected ||
-        !_onelapStatus.autoSyncEnabled ||
-        _onelapStatus.needsReauth ||
-        _isOnelapBusy) {
-      return;
-    }
+    if (uid == null || !_repo.isAuthenticated) return;
 
     final now = DateTime.now();
-    if (_autoSyncAttemptedForUserId == uid &&
-        _lastAutoSyncAt != null &&
-        now.difference(_lastAutoSyncAt!) < const Duration(minutes: 10)) {
-      return;
+
+    if (_onelapStatus.connected &&
+        _onelapStatus.autoSyncEnabled &&
+        !_onelapStatus.needsReauth &&
+        !_isOnelapBusy) {
+      final onCooldown = _autoSyncAttemptedForUserId == uid &&
+          _lastAutoSyncAt != null &&
+          now.difference(_lastAutoSyncAt!) < const Duration(minutes: 10);
+      if (!onCooldown) {
+        _autoSyncAttemptedForUserId = uid;
+        _lastAutoSyncAt = now;
+        await syncOnelapNow(silent: true);
+      }
     }
 
-    _autoSyncAttemptedForUserId = uid;
-    _lastAutoSyncAt = now;
-    await syncOnelapNow(silent: true);
+    if (_dodofoStatus.connected &&
+        _dodofoStatus.autoSyncEnabled &&
+        !_dodofoStatus.needsReauth &&
+        !_isDodofoBusy) {
+      final onCooldown = _dodofoAutoSyncAttemptedForUserId == uid &&
+          _lastDodofoAutoSyncAt != null &&
+          now.difference(_lastDodofoAutoSyncAt!) < const Duration(minutes: 10);
+      if (!onCooldown) {
+        _dodofoAutoSyncAttemptedForUserId = uid;
+        _lastDodofoAutoSyncAt = now;
+        await syncDodofoNow(silent: true);
+      }
+    }
   }
 
   Future<bool> connectOnelap({
@@ -255,7 +302,7 @@ class ProfileViewModel extends ChangeNotifier {
         final msg =
             'OnelapFit: загружено ${summary.importedCount} заезд(ов)$areaStr.$rateNote';
         if (silent) {
-          _onelapBannerMessage = msg;
+          _syncBanners.add(msg);
         } else {
           _infoMessage = msg;
         }
@@ -325,6 +372,172 @@ class ProfileViewModel extends ChangeNotifier {
       _errorMessage = 'Не удалось отключить OnelapFit: $e';
     } finally {
       _isOnelapBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> connectDodofo({
+    required String email,
+    required String password,
+    String? captchaAnswer,
+  }) async {
+    final trimmed = email.trim();
+    if (trimmed.isEmpty || password.isEmpty || _isDodofoBusy) return false;
+    _isDodofoBusy = true;
+    _errorMessage = null;
+    _infoMessage = null;
+    notifyListeners();
+
+    try {
+      _dodofoStatus = await _repo.connectDodofo(
+        email: trimmed,
+        password: password,
+        captchaToken: _dodofoCaptchaToken,
+        captchaAnswer: captchaAnswer,
+        autoSyncEnabled: true,
+      );
+      _dodofoCaptchaToken = null;
+      _dodofoCaptchaQuestion = null;
+      _dodofoAutoSyncAttemptedForUserId = _repo.currentUserId;
+      _lastDodofoAutoSyncAt = DateTime.now();
+      _infoMessage =
+          'Dodofo подключён (${_dodofoStatus.accountLabel ?? trimmed}). Загружаем велозаезды за 14 дней...';
+      _isDodofoBusy = false;
+      notifyListeners();
+      await syncDodofoNow(silent: false);
+      return true;
+    } on DodofoCaptchaRequiredException catch (e) {
+      _dodofoCaptchaToken = e.captchaToken;
+      _dodofoCaptchaQuestion = e.captchaQuestion;
+      _errorMessage = '${e.message} Введите ответ на проверочный вопрос.';
+      _isDodofoBusy = false;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _errorMessage = '$e'.replaceFirst('Bad state: ', '');
+      _isDodofoBusy = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> syncDodofoNow({bool silent = false}) async {
+    if (!_repo.isAuthenticated || _isDodofoBusy) return;
+    _isDodofoBusy = true;
+    _dodofoSyncDone = 0;
+    _dodofoSyncTotal = 0;
+    if (!silent) {
+      _errorMessage = null;
+      _infoMessage = null;
+    }
+    notifyListeners();
+
+    try {
+      final summary = await _repo.syncDodofoRides(
+        days: 14,
+        onProgress: (done, total) {
+          _dodofoSyncDone = done;
+          _dodofoSyncTotal = total;
+          notifyListeners();
+        },
+      );
+
+      if (summary.updatedStatus != null) {
+        _dodofoStatus = summary.updatedStatus!;
+      } else if (summary.needsReauth) {
+        _dodofoStatus = _dodofoStatus.copyWith(
+          lastSyncStatus: 'token_expired',
+          lastSyncError: summary.errorMessage,
+        );
+      }
+
+      if (summary.needsReauth) {
+        if (!silent) {
+          _errorMessage =
+              summary.errorMessage ?? 'Сессия Dodofo истекла. Введите пароль повторно.';
+        }
+      } else if (summary.importedCount > 0) {
+        final areaStr = summary.claimedAreaM2 > 0
+            ? ' (+${formatArea(summary.claimedAreaM2)})'
+            : '';
+        final rateNote = summary.rateLimitedRemaining > 0
+            ? ' Осталось ${summary.rateLimitedRemaining} треков на следующий день (лимит 5/24 ч).'
+            : '';
+        final msg =
+            'Dodofo: загружено ${summary.importedCount} заезд(ов)$areaStr.$rateNote';
+        if (silent) {
+          _syncBanners.add(msg);
+        } else {
+          _infoMessage = msg;
+        }
+        await loadAll();
+        onDataMutated?.call();
+      } else if (summary.rateLimitedRemaining > 0) {
+        if (!silent) {
+          _infoMessage = summary.errorMessage ??
+              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч).';
+        }
+      } else if (summary.failedCount > 0) {
+        if (!silent) {
+          _errorMessage =
+              'Dodofo: не удалось загрузить ${summary.failedCount} трек(ов). ${summary.errorMessage ?? ''}'
+                  .trim();
+        }
+      } else if (!silent) {
+        if (summary.duplicateCount > 0 || summary.skippedNoGpsCount > 0) {
+          _infoMessage =
+              'Dodofo синхронизирован: новых треков нет (дублей: ${summary.duplicateCount}, без GPS: ${summary.skippedNoGpsCount}).';
+        } else {
+          _infoMessage = 'Dodofo: все велозаезды за 14 дней уже синхронизированы.';
+        }
+      }
+    } catch (e) {
+      if (!silent) {
+        _errorMessage = 'Ошибка синхронизации Dodofo: $e';
+      }
+    } finally {
+      _isDodofoBusy = false;
+      _dodofoSyncDone = 0;
+      _dodofoSyncTotal = 0;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setDodofoAutoSync(bool enabled) async {
+    if (!_repo.isAuthenticated || _isDodofoBusy) return;
+    _isDodofoBusy = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _dodofoStatus = await _repo.updateDodofoSettings(autoSyncEnabled: enabled);
+      _infoMessage = enabled
+          ? 'Автосинхронизация Dodofo при открытии включена.'
+          : 'Автосинхронизация Dodofo отключена (можно запускать вручную).';
+    } catch (e) {
+      _errorMessage = 'Не удалось обновить настройку Dodofo: $e';
+    } finally {
+      _isDodofoBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> disconnectDodofo() async {
+    if (!_repo.isAuthenticated || _isDodofoBusy) return;
+    _isDodofoBusy = true;
+    _errorMessage = null;
+    _infoMessage = null;
+    notifyListeners();
+    try {
+      _dodofoStatus = await _repo.disconnectDodofo();
+      _dodofoCaptchaToken = null;
+      _dodofoCaptchaQuestion = null;
+      _dodofoAutoSyncAttemptedForUserId = null;
+      _lastDodofoAutoSyncAt = null;
+      _infoMessage = 'Аккаунт Dodofo отключён от Velasso.';
+    } catch (e) {
+      _errorMessage = 'Не удалось отключить Dodofo: $e';
+    } finally {
+      _isDodofoBusy = false;
       notifyListeners();
     }
   }
@@ -409,6 +622,11 @@ class ProfileViewModel extends ChangeNotifier {
     _onelapStatus = const OnelapConnectionStatus();
     _autoSyncAttemptedForUserId = null;
     _lastAutoSyncAt = null;
+    _dodofoStatus = const DodofoConnectionStatus();
+    _dodofoCaptchaToken = null;
+    _dodofoCaptchaQuestion = null;
+    _dodofoAutoSyncAttemptedForUserId = null;
+    _lastDodofoAutoSyncAt = null;
     notifyListeners();
   }
 

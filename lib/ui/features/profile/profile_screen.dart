@@ -51,6 +51,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _qaPassCtrl = TextEditingController();
   final _onelapAccountCtrl = TextEditingController();
   final _onelapPasswordCtrl = TextEditingController();
+  final _dodofoEmailCtrl = TextEditingController();
+  final _dodofoPasswordCtrl = TextEditingController();
+  final _dodofoCaptchaCtrl = TextEditingController();
   bool _showQaLogin = false;
 
   _TournamentSortColumn _sortColumn = _TournamentSortColumn.points;
@@ -72,6 +75,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _qaPassCtrl.dispose();
     _onelapAccountCtrl.dispose();
     _onelapPasswordCtrl.dispose();
+    _dodofoEmailCtrl.dispose();
+    _dodofoPasswordCtrl.dispose();
+    _dodofoCaptchaCtrl.dispose();
     super.dispose();
   }
 
@@ -83,16 +89,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return '$dd.$mm · $hh:$min';
   }
 
-  Future<void> _confirmDisconnectOnelap(
-    BuildContext context,
-    ProfileViewModel vm,
-  ) async {
+  Future<void> _confirmDisconnectProvider(
+    BuildContext context, {
+    required String providerName,
+    required Future<void> Function() onDisconnect,
+  }) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Отключить OnelapFit?'),
+        title: Text('Отключить $providerName?'),
         content: const Text(
-          'Автосинхронизация новых заездов остановится, а токен сессии будет удалён. Уже загруженные в Velasso треки и территории сохранятся.',
+          'Автосинхронизация новых заездов остановится, а сессия будет удалена. Уже загруженные в Velasso треки и территории сохранятся.',
         ),
         actions: <Widget>[
           TextButton(
@@ -107,7 +114,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
     if (ok == true) {
-      await vm.disconnectOnelap();
+      await onDisconnect();
     }
   }
 
@@ -183,6 +190,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _buildProfileCard(vm, c),
                     const SizedBox(height: 14),
                     _buildOnelapCard(vm, c),
+                    const SizedBox(height: 14),
+                    _buildDodofoCard(vm, c),
                     if (vm.profile!.isAdmin) ...<Widget>[
                       const SizedBox(height: 14),
                       _buildAdminCard(vm, c),
@@ -747,7 +756,286 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   OutlinedButton.icon(
                     onPressed: vm.isOnelapBusy
                         ? null
-                        : () => _confirmDisconnectOnelap(context, vm),
+                        : () => _confirmDisconnectProvider(
+                              context,
+                              providerName: 'OnelapFit',
+                              onDisconnect: vm.disconnectOnelap,
+                            ),
+                    icon: const Icon(Icons.link_off_rounded, size: 17),
+                    label: const Text('Отключить'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDodofoCard(ProfileViewModel vm, VelassoColors c) {
+    final status = vm.dodofoStatus;
+    final needsReauth = status.needsReauth;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(Icons.directions_bike_rounded, size: 19, color: c.emerald),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Синхронизация Dodofo',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: c.ink,
+                      ),
+                    ),
+                  ],
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: (status.connected
+                            ? (needsReauth ? c.heartCoral : c.emerald)
+                            : c.emerald)
+                        .withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    status.connected
+                        ? (needsReauth ? 'Нужен повторный вход' : 'Подключено')
+                        : 'dodofo.ru',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: status.connected
+                          ? (needsReauth ? c.heartCoral : c.emerald)
+                          : c.emerald,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (!status.connected) ...<Widget>[
+              Text(
+                'Подключите аккаунт dodofo.ru: велотренировки (.FIT / .GPX) за последние 14 дней будут автоматически подтягиваться при открытии Velasso. Пароль не сохраняется — на сервере хранятся только зашифрованные cookies сессии. (Если входите в Dodofo через VK или Яндекс ID, сначала задайте пароль в настройках профиля dodofo.ru.)',
+                style: TextStyle(fontSize: 12.5, color: c.mutedInk),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _dodofoEmailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Email Dodofo',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _dodofoPasswordCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Пароль Dodofo',
+                  isDense: true,
+                ),
+              ),
+              if (vm.dodofoCaptchaQuestion != null) ...<Widget>[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _dodofoCaptchaCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Проверка Dodofo: ${vm.dodofoCaptchaQuestion}',
+                    hintText: 'Введите ответ',
+                    isDense: true,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  FilledButton.icon(
+                    onPressed: vm.isDodofoBusy
+                        ? null
+                        : () async {
+                            final ok = await vm.connectDodofo(
+                              email: _dodofoEmailCtrl.text,
+                              password: _dodofoPasswordCtrl.text,
+                              captchaAnswer: _dodofoCaptchaCtrl.text,
+                            );
+                            if (ok) {
+                              _dodofoPasswordCtrl.clear();
+                              _dodofoCaptchaCtrl.clear();
+                            }
+                          },
+                    icon: const Icon(Icons.link_rounded, size: 18),
+                    label: Text(
+                      vm.isDodofoBusy ? 'Подключаем...' : 'Подключить Dodofo',
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...<Widget>[
+              Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Text(
+                    'Аккаунт: ${status.accountLabel ?? 'Dodofo'}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.ink,
+                    ),
+                  ),
+                  Text(
+                    'Синхронизировано: ${status.syncedCount}',
+                    style: VelassoTheme.tabularMetricStyle.copyWith(
+                      fontSize: 13,
+                      color: c.emerald,
+                    ),
+                  ),
+                  if (status.lastSyncAt != null)
+                    Text(
+                      'Последний синк: ${_formatSyncTime(status.lastSyncAt!)}',
+                      style: VelassoTheme.tabularMetricStyle.copyWith(
+                        fontSize: 12.5,
+                        color: c.mutedInk,
+                      ),
+                    ),
+                ],
+              ),
+              if (status.lastSyncError != null &&
+                  status.lastSyncError!.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  status.lastSyncError!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: needsReauth ? c.heartCoral : c.mutedInk,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Container(
+                decoration: BoxDecoration(
+                  color: c.canvas,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: c.border),
+                ),
+                child: SwitchListTile(
+                  value: status.autoSyncEnabled,
+                  onChanged: vm.isDodofoBusy ? null : vm.setDodofoAutoSync,
+                  dense: true,
+                  title: const Text(
+                    'Автосинхронизация при открытии Velasso',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Проверяет велотренировки за последние 14 дней при старте приложения.',
+                    style: TextStyle(fontSize: 11, color: c.mutedInk),
+                  ),
+                ),
+              ),
+              if (vm.isDodofoBusy) ...<Widget>[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: vm.dodofoSyncTotal > 0
+                      ? vm.dodofoSyncDone / vm.dodofoSyncTotal
+                      : null,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  vm.dodofoSyncTotal > 0
+                      ? 'Синхронизируем треки Dodofo: ${vm.dodofoSyncDone} из ${vm.dodofoSyncTotal}...'
+                      : 'Проверяем новые заезды в Dodofo...',
+                  style: VelassoTheme.tabularMetricStyle.copyWith(
+                    fontSize: 12,
+                    color: c.mutedInk,
+                  ),
+                ),
+              ],
+              if (needsReauth) ...<Widget>[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _dodofoPasswordCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Пароль Dodofo для обновления сессии',
+                    isDense: true,
+                  ),
+                ),
+                if (vm.dodofoCaptchaQuestion != null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _dodofoCaptchaCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Проверка Dodofo: ${vm.dodofoCaptchaQuestion}',
+                      hintText: 'Введите ответ',
+                      isDense: true,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+              ] else
+                const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (needsReauth)
+                    FilledButton.icon(
+                      onPressed: vm.isDodofoBusy
+                          ? null
+                          : () async {
+                              final email = _dodofoEmailCtrl.text.trim().isNotEmpty
+                                  ? _dodofoEmailCtrl.text.trim()
+                                  : (status.accountLabel ?? '');
+                              final ok = await vm.connectDodofo(
+                                email: email,
+                                password: _dodofoPasswordCtrl.text,
+                                captchaAnswer: _dodofoCaptchaCtrl.text,
+                              );
+                              if (ok) {
+                                _dodofoPasswordCtrl.clear();
+                                _dodofoCaptchaCtrl.clear();
+                              }
+                            },
+                      icon: const Icon(Icons.refresh_rounded, size: 17),
+                      label: const Text('Обновить вход'),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: vm.isDodofoBusy
+                          ? null
+                          : () => vm.syncDodofoNow(silent: false),
+                      icon: const Icon(Icons.sync_rounded, size: 17),
+                      label: const Text('Синхронизировать сейчас'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: vm.isDodofoBusy
+                        ? null
+                        : () => _confirmDisconnectProvider(
+                              context,
+                              providerName: 'Dodofo',
+                              onDisconnect: vm.disconnectDodofo,
+                            ),
                     icon: const Icon(Icons.link_off_rounded, size: 17),
                     label: const Text('Отключить'),
                   ),

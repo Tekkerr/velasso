@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:velasso/core/config/app_config.dart';
+import 'package:velasso/domain/models/dodofo_models.dart';
 import 'package:velasso/domain/models/loop_capture_result.dart';
 import 'package:velasso/domain/models/onelap_models.dart';
 import 'package:velasso/domain/models/parsed_ride.dart';
@@ -924,6 +925,196 @@ class SupabaseService {
         )
         .timeout(const Duration(seconds: 15));
     return OnelapConnectionStatus.fromJson(_decodeEdgeJson(resp));
+  }
+
+  Uri _dodofoEdgeUri(String action) =>
+      Uri.parse('${AppConfig.supabaseUrl}/functions/v1/dodofo-sync?action=$action');
+
+  Map<String, dynamic> _decodeDodofoEdgeJson(http.Response resp) {
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is! Map) {
+      throw StateError('Некорректный ответ сервера Dodofo.');
+    }
+    final map = Map<String, dynamic>.from(decoded);
+    if (resp.statusCode == 428 && map['captcha_required'] == true) {
+      throw DodofoCaptchaRequiredException(
+        captchaToken: map['captcha_token'] as String? ?? '',
+        captchaQuestion: map['captcha_question'] as String? ?? '',
+        message: map['message'] as String? ?? 'Подтвердите проверку Dodofo.',
+      );
+    }
+    if (resp.statusCode == 401 && map['needs_reauth'] == true) {
+      throw DodofoTokenExpiredException(
+        map['message'] as String? ?? 'Сессия Dodofo истекла.',
+      );
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw StateError(
+        map['message'] as String? ??
+            map['error'] as String? ??
+            'Ошибка Dodofo (${resp.statusCode}).',
+      );
+    }
+    return map;
+  }
+
+  Future<DodofoConnectionStatus> fetchDodofoStatus() async {
+    if (!_initialized || currentUser == null) {
+      return const DodofoConnectionStatus();
+    }
+    final resp = await http
+        .get(_dodofoEdgeUri('status'), headers: _authorizedEdgeHeaders())
+        .timeout(const Duration(seconds: 12));
+    return DodofoConnectionStatus.fromJson(_decodeDodofoEdgeJson(resp));
+  }
+
+  Future<DodofoConnectionStatus> connectDodofo({
+    required String email,
+    required String password,
+    String? captchaToken,
+    String? captchaAnswer,
+    bool autoSyncEnabled = true,
+  }) async {
+    if (!_initialized) {
+      throw StateError('Supabase не настроен.');
+    }
+    final body = <String, dynamic>{
+      'email': email.trim(),
+      'password': password,
+      'auto_sync_enabled': autoSyncEnabled,
+    };
+    if (captchaToken != null &&
+        captchaToken.isNotEmpty &&
+        captchaAnswer != null &&
+        captchaAnswer.trim().isNotEmpty) {
+      body['captcha_token'] = captchaToken;
+      body['captcha_answer'] = captchaAnswer.trim();
+    }
+    final resp = await http
+        .post(
+          _dodofoEdgeUri('connect'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 25));
+    return DodofoConnectionStatus.fromJson(_decodeDodofoEdgeJson(resp));
+  }
+
+  Future<DodofoConnectionStatus> disconnectDodofo() async {
+    if (!_initialized) return const DodofoConnectionStatus();
+    final resp = await http
+        .post(
+          _dodofoEdgeUri('disconnect'),
+          headers: _authorizedEdgeHeaders(),
+          body: '{}',
+        )
+        .timeout(const Duration(seconds: 12));
+    return DodofoConnectionStatus.fromJson(_decodeDodofoEdgeJson(resp));
+  }
+
+  Future<DodofoConnectionStatus> updateDodofoSettings({
+    required bool autoSyncEnabled,
+  }) async {
+    if (!_initialized) return const DodofoConnectionStatus();
+    final resp = await http
+        .post(
+          _dodofoEdgeUri('settings'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'auto_sync_enabled': autoSyncEnabled,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    return DodofoConnectionStatus.fromJson(_decodeDodofoEdgeJson(resp));
+  }
+
+  Future<DodofoPendingResult> fetchDodofoPendingActivities({
+    int days = 14,
+    bool includeSynced = false,
+  }) async {
+    if (!_initialized) {
+      throw StateError('Supabase не настроен.');
+    }
+    final resp = await http
+        .post(
+          _dodofoEdgeUri('pending'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'days': days,
+            'include_synced': includeSynced,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    final map = _decodeDodofoEdgeJson(resp);
+    final rawList = map['pending'];
+    final pending = rawList is List
+        ? rawList
+            .whereType<Map<dynamic, dynamic>>()
+            .map(
+              (item) => DodofoPendingActivity.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .toList(growable: false)
+        : const <DodofoPendingActivity>[];
+    return DodofoPendingResult(
+      totalInWindow: (map['total_in_window'] as num?)?.toInt() ?? pending.length,
+      pending: pending,
+      syncedCount: (map['synced_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<DodofoDownloadedTrack> downloadDodofoTrack({
+    required String activityId,
+    String? fallbackFileName,
+  }) async {
+    if (!_initialized) {
+      throw StateError('Supabase не настроен.');
+    }
+    final resp = await http
+        .post(
+          _dodofoEdgeUri('download'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{'activity_id': activityId}),
+        )
+        .timeout(const Duration(seconds: 40));
+
+    if (resp.statusCode == 200) {
+      final headerName = resp.headers['x-dodofo-file-name']?.trim();
+      final headerExt = resp.headers['x-dodofo-file-ext']?.trim();
+      final resolvedName = (headerName != null && headerName.isNotEmpty)
+          ? headerName
+          : (fallbackFileName ??
+              'dodofo_$activityId.${(headerExt == 'fit') ? 'fit' : 'gpx'}');
+      return DodofoDownloadedTrack(
+        bytes: resp.bodyBytes,
+        fileName: resolvedName,
+      );
+    }
+    _decodeDodofoEdgeJson(resp);
+    throw StateError('Не удалось скачать трек Dodofo (#$activityId).');
+  }
+
+  Future<DodofoConnectionStatus> markDodofoSynced({
+    required List<String> activityIds,
+    required int importedCount,
+    String status = 'ok',
+    String? errorMessage,
+  }) async {
+    if (!_initialized) return const DodofoConnectionStatus();
+    final resp = await http
+        .post(
+          _dodofoEdgeUri('mark_synced'),
+          headers: _authorizedEdgeHeaders(),
+          body: jsonEncode(<String, dynamic>{
+            'activity_ids': activityIds,
+            'imported_count': importedCount,
+            'status': status,
+            'error_message': errorMessage,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    return DodofoConnectionStatus.fromJson(_decodeDodofoEdgeJson(resp));
   }
 
   List<List<List<LatLngPoint>>> _parseGeometryToPolygons(Map<String, dynamic> geom) =>
