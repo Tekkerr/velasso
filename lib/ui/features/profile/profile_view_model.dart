@@ -297,7 +297,7 @@ class ProfileViewModel extends ChangeNotifier {
             ? ' (+${formatArea(summary.claimedAreaM2)})'
             : '';
         final rateNote = summary.rateLimitedRemaining > 0
-            ? ' Осталось ${summary.rateLimitedRemaining} треков на следующий день (лимит 5/24 ч).'
+            ? ' Осталось ${summary.rateLimitedRemaining} треков на следующий день (лимит 30/24 ч).'
             : '';
         final msg =
             'OnelapFit: загружено ${summary.importedCount} заезд(ов)$areaStr.$rateNote';
@@ -311,7 +311,7 @@ class ProfileViewModel extends ChangeNotifier {
       } else if (summary.rateLimitedRemaining > 0) {
         if (!silent) {
           _infoMessage = summary.errorMessage ??
-              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч).';
+              'Достигнут суточный лимит Velasso (30 новых заездов за 24 ч).';
         }
       } else if (summary.failedCount > 0) {
         if (!silent) {
@@ -461,7 +461,7 @@ class ProfileViewModel extends ChangeNotifier {
             ? ' (+${formatArea(summary.claimedAreaM2)})'
             : '';
         final rateNote = summary.rateLimitedRemaining > 0
-            ? ' Осталось ${summary.rateLimitedRemaining} треков на следующий день (лимит 5/24 ч).'
+            ? ' Осталось ${summary.rateLimitedRemaining} треков на следующий день (лимит 30/24 ч).'
             : '';
         final msg =
             'Dodofo: загружено ${summary.importedCount} заезд(ов)$areaStr.$rateNote';
@@ -475,7 +475,7 @@ class ProfileViewModel extends ChangeNotifier {
       } else if (summary.rateLimitedRemaining > 0) {
         if (!silent) {
           _infoMessage = summary.errorMessage ??
-              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч).';
+              'Достигнут суточный лимит Velasso (30 новых заездов за 24 ч).';
         }
       } else if (summary.failedCount > 0) {
         if (!silent) {

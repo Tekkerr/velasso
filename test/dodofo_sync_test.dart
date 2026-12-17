@@ -253,7 +253,7 @@ void main() {
       submitHandler: (ride) {
         calls++;
         if (calls == 2) {
-          throw Exception('Daily ride upload limit reached (max 5 rides per 24 hours)');
+          throw Exception('Daily ride upload limit reached (max 30 rides per 24 hours)');
         }
         return const RideClaimed(
           rideId: 'r201',

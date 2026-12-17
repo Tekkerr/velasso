@@ -317,7 +317,7 @@ class VelassoRepository {
         if (msg.contains('Daily ride upload limit reached')) {
           rateLimitedRemaining = pending.length - i;
           firstError ??=
-              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч). Остальные ($rateLimitedRemaining) догрузятся позже.';
+              'Достигнут суточный лимит Velasso (30 новых заездов за 24 ч). Остальные ($rateLimitedRemaining) догрузятся позже.';
           break;
         }
         failedCount++;
@@ -488,7 +488,7 @@ class VelassoRepository {
         if (msg.contains('Daily ride upload limit reached')) {
           rateLimitedRemaining = pending.length - i;
           firstError ??=
-              'Достигнут суточный лимит Velasso (5 новых заездов за 24 ч). Остальные ($rateLimitedRemaining) догрузятся позже.';
+              'Достигнут суточный лимит Velasso (30 новых заездов за 24 ч). Остальные ($rateLimitedRemaining) догрузятся позже.';
           break;
         }
         failedCount++;
